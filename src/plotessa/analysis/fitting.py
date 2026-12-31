@@ -1,0 +1,211 @@
+"""Least-squares fitting with uncertainties on y and x."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy import optimize, stats
+
+from plotessa.analysis.models import Model
+from plotessa.core.errors import PlotessaError
+
+
+class FitError(PlotessaError):
+    pass
+
+
+@dataclass
+class FitResult:
+    values: np.ndarray
+    stderr: np.ndarray
+    covariance: np.ndarray
+    stats: dict
+    warnings: list[str] = field(default_factory=list)
+
+
+def slope(model: Model, x: np.ndarray, p) -> np.ndarray:
+    span = float(np.ptp(x)) or max(abs(float(x[0])), 1.0)
+    h = 1e-5 * span
+    return (model(x + h, *p) - model(x - h, *p)) / (2 * h)
+
+
+def parameter_gradient(model: Model, x: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """df/dp at every x, one column per parameter."""
+    p = np.asarray(p, float)
+    out = np.empty((len(x), len(p)))
+    for i, value in enumerate(p):
+        h = 6e-6 * max(abs(value), 1e-8)
+        up, down = p.copy(), p.copy()
+        up[i], down[i] = value + h, value - h
+        out[:, i] = (model(x, *up) - model(x, *down)) / (2 * h)
+    return out
+
+
+def fit(model: Model, x, y, sigma_y=None, sigma_x=None, start=None, fixed=None, bounds=None) -> FitResult:
+    """Fit ``model`` to the data.
+
+    With uncertainties, chi-square is minimised with the effective variance
+    sigma_y^2 + (f'(x) sigma_x)^2, and parameter errors follow directly from it. Without
+    them, every point weighs the same and errors are scaled to the scatter of the data.
+    """
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    sy = None if sigma_y is None else np.asarray(sigma_y, float)
+    sx = None if sigma_x is None else np.asarray(sigma_x, float)
+    ok = np.isfinite(x) & np.isfinite(y)
+    warnings: list[str] = []
+    for s in (sy, sx):
+        if s is not None:
+            ok &= np.isfinite(s)
+    if sy is not None or sx is not None:
+        total = np.zeros_like(x) + (0 if sy is None else sy**2) + (0 if sx is None else sx**2)
+        zero = ok & (total <= 0)
+        if zero.any():
+            if zero.sum() == ok.sum():
+                sy = sx = None
+                warnings.append("All uncertainties are zero, so they were ignored.")
+            else:
+                warnings.append(f"{int(zero.sum())} points have zero uncertainty and were left out.")
+                ok &= ~zero
+    x, y = x[ok], y[ok]
+    sy = None if sy is None else sy[ok]
+    sx = None if sx is None else sx[ok]
+
+    n_params = len(model.parameters)
+    fixed = np.zeros(n_params, bool) if fixed is None else np.asarray(fixed, bool)
+    free = ~fixed
+    n_free = int(free.sum())
+    if len(x) == 0:
+        raise FitError("There are no points to fit in this range")
+    if len(x) < n_free:
+        raise FitError(f"{len(x)} points are too few for {n_free} parameters")
+
+    p0 = np.array(model.guess(x, y) if start is None else start, float)
+    if len(p0) != n_params:
+        raise FitError("The number of starting values does not match the function")
+    if not np.all(np.isfinite(p0)):
+        raise FitError("Starting values must be numbers")
+    lower, upper = np.full(n_params, -np.inf), np.full(n_params, np.inf)
+    for i, name in enumerate(model.parameters):
+        if name in model.positive:
+            lower[i] = 0.0
+            if start is None:
+                p0[i] = abs(p0[i])
+    if bounds is not None:
+        for i, (low, high) in enumerate(bounds):
+            if low is not None:
+                lower[i] = max(lower[i], low)
+            if high is not None:
+                upper[i] = high
+            if lower[i] >= upper[i]:
+                raise FitError(f"Limits of {model.parameters[i]}: the minimum must be below the maximum")
+    tiny = 1e-9 * np.where(np.isfinite(upper - lower), upper - lower, np.maximum(np.abs(p0), 1.0))
+    p0 = np.where(free, np.clip(p0, np.where(np.isfinite(lower), lower + tiny, lower),
+                                np.where(np.isfinite(upper), upper - tiny, upper)), p0)
+
+    weighted = sy is not None or sx is not None
+
+    def full(q):
+        p = p0.copy()
+        p[free] = q
+        return p
+
+    def spread(p):
+        variance = np.zeros_like(x)
+        if sy is not None:
+            variance = variance + sy**2
+        if sx is not None:
+            variance = variance + (slope(model, x, p) * sx) ** 2
+        return np.sqrt(np.maximum(variance, 1e-300))
+
+    y_scale = float(np.std(y)) or max(float(np.abs(y).max()), 1.0)
+
+    def residuals(q):
+        p = full(q)
+        r = (y - model(x, *p)) / (spread(p) if weighted else y_scale)
+        return np.where(np.isfinite(r), r, 1e6)
+
+    if not np.all(np.isfinite(model(x, *p0))):
+        raise FitError("The function has no value at some points with these starting values. "
+                       "Change them, or fit a smaller range.")
+
+    dof = len(x) - n_free
+    covariance = np.zeros((n_params, n_params))
+    if n_free:
+        # Parameters of very different size are normal (1e-19 next to 300), so scale by the start.
+        size = np.where(np.abs(p0[free]) > 0, np.abs(p0[free]), 1.0)
+
+        def scaled(u):
+            return residuals(u * size)
+
+        best = optimize.least_squares(scaled, p0[free] / size, jac="3-point",
+                                      bounds=(lower[free] / size, upper[free] / size), x_scale="jac",
+                                      ftol=1e-14, xtol=1e-14, gtol=1e-14, max_nfev=500 * (n_free + 1))
+        p = full(best.x * size)
+        if best.status <= 0:
+            warnings.append("The fit stopped before converging. Try better starting values.")
+        jac = best.jac / size
+        norm = np.linalg.norm(jac, axis=0)
+        safe = np.where(norm > 0, norm, 1.0)
+        _, s, vt = np.linalg.svd(jac / safe, full_matrices=False)
+        if s[-1] < 1e-10 * s[0] or (norm == 0).any():
+            warnings.append("Some parameters cannot be determined separately from these data. "
+                            "Hold one of them fixed, or use a simpler function.")
+            partial = np.full((n_free, n_free), np.inf)
+        else:
+            partial = (vt.T / s**2) @ vt / np.outer(safe, safe)
+        at_limit = [n for n, v, lo, hi in zip(np.array(model.parameters)[free], p[free], lower[free], upper[free])
+                    if (np.isfinite(lo) and v - lo <= 1e-6 * max(abs(lo), abs(v), 1e-12))
+                    or (np.isfinite(hi) and hi - v <= 1e-6 * max(abs(hi), 1e-12))]
+        if at_limit:
+            warnings.append(f"At the limit: {', '.join(at_limit)}. The error is not reliable.")
+    else:
+        p, partial = p0, np.zeros((0, 0))
+
+    predicted = model(x, *p)
+    residual = y - predicted
+    rss = float(np.sum(residual**2))
+    chi2 = float(np.sum((residual / spread(p)) ** 2)) if weighted else None
+    if not weighted:
+        # partial is y_scale^2 (J^T J)^-1; the scatter of the data sets the size of the errors.
+        if dof <= 0:
+            partial = np.full_like(partial, np.inf)
+        elif np.isfinite(partial).all():
+            partial = partial * (rss / dof / y_scale**2)
+    covariance[np.ix_(free, free)] = partial
+    if dof <= 0:
+        warnings.append("As many parameters as points: the curve passes through them and the quality "
+                        "of the fit cannot be judged.")
+    variance = np.diag(covariance)
+    stderr = np.sqrt(np.where(variance >= 0, variance, np.nan))
+    tss = float(np.sum((y - np.mean(y)) ** 2))
+    out = {
+        "points": len(x), "dof": dof, "rss": rss,
+        "r2": 1 - rss / tss if tss > 0 else None,
+        "chi2": chi2, "chi2_reduced": chi2 / dof if weighted and dof > 0 else None,
+        "p_value": float(stats.chi2.sf(chi2, dof)) if weighted and dof > 0 else None,
+        "residual_sd": float(np.sqrt(rss / dof)) if dof > 0 else None,
+        "weighted": weighted,
+    }
+    return FitResult(p, stderr, covariance, out, warnings)
+
+
+def band(model: Model, x, p, covariance, dof: int, weighted: bool, level: float = 0.6827,
+         residual_sd: float | None = None) -> np.ndarray:
+    """Half width of the confidence band; with ``residual_sd``, of the prediction band."""
+    x = np.asarray(x, float)
+    gradient = parameter_gradient(model, x, p)
+    variance = np.einsum("ij,jk,ik->i", gradient, np.asarray(covariance, float), gradient)
+    if residual_sd is not None:
+        variance = variance + residual_sd**2
+    tail = 0.5 + level / 2
+    factor = stats.norm.ppf(tail) if weighted or dof <= 0 else stats.t.ppf(tail, dof)
+    return factor * np.sqrt(np.maximum(variance, 0))
+
+
+def fingerprint(*arrays) -> str:
+    digest = hashlib.sha1(usedforsecurity=False)
+    for a in arrays:
+        digest.update(b"-" if a is None else np.ascontiguousarray(a, float).tobytes())
+    return digest.hexdigest()[:16]
