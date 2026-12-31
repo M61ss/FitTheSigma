@@ -671,3 +671,20 @@ def test_stacking_and_simulated_errors_from_the_window(window, monkeypatch):
     window.fit_panel.fit()
     assert window.ctx.project.fits[0].stats["simulated"] == 500
     assert "68%" in window.fit_panel.outcome.text()
+
+
+def test_menus_beside_the_last_column_and_on_an_empty_table(window, monkeypatch):
+    from plotessa.ui import table_editor as module
+
+    shown = []
+    monkeypatch.setattr(module, "popup", lambda menu, position: shown.append(menu))
+    editor = table_editor(window, x=[1.0, 2.0])
+    header = editor.grid.horizontalHeader()
+    beside = QPoint(header.length() + 50, 5)
+    header.resize(header.length() + 200, header.height())
+    editor._column_menu(beside)
+    window.session.delete_columns("Data", ["x"])
+    settle(window)
+    editor._column_menu(beside)
+    assert shown == []
+    assert editor.model.flags(editor.model.index(-1, -1)) == Qt.ItemFlag.NoItemFlags

@@ -285,6 +285,7 @@ def button(text: str, action: Callable | None = None, icon: str = "", primary: b
 def popup(menu: QMenu, position: QPoint) -> None:
     """Show a context menu and wait. In one place, so that tests can look at menus without waiting."""
     menu.exec(position)
+    menu.deleteLater()
 
 
 def tool(icon: str, tip: str, action: Callable | None = None, text: str = "", checkable: bool = False) -> QToolButton:

@@ -110,7 +110,7 @@ class Source:
             if table is None:
                 return None
             x, y = table.find(fit.x), table.find(fit.y)
-            if y is None or y.is_text:
+            if y is None or y.is_text or (fit.x and (x is None or x.is_text)):
                 return None
             xs = x.values if x is not None else np.arange(len(y.values), dtype=float)
             keep = table.included() & np.isfinite(xs) & np.isfinite(y.values)

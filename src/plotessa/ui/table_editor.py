@@ -82,6 +82,8 @@ class TableModel(QAbstractTableModel):
         return len(self._table.columns) + SPARE_COLUMNS
 
     def flags(self, index):
+        if not index.isValid():
+            return Qt.ItemFlag.NoItemFlags
         base = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
         if index.column() < len(self._table.columns) and self._table.columns[index.column()].formula:
             return base
@@ -347,13 +349,13 @@ class TableEditor(QWidget):
     def _keep_or_select(self, header, position, vertical: bool) -> int:
         index = header.logicalIndexAt(position)
         chosen = self.selected_rows() if vertical else self.selected_columns()
-        if index not in chosen:
+        if index >= 0 and index not in chosen:
             (self.grid.selectRow if vertical else self.select_column)(index)
         return index
 
     def _column_menu(self, position) -> None:
         index = self._keep_or_select(self.grid.horizontalHeader(), position, False)
-        if index >= len(self.table.columns):
+        if not 0 <= index < len(self.table.columns):  # -1: beside the last column
             return
         session, table = self.ctx.session, self.table
         names = [table.columns[c].name for c in self.selected_columns()]

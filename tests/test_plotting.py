@@ -254,3 +254,12 @@ def test_only_what_changed_is_calculated_again():
     assert session.source.series(session.project.graphs[0].panels[0].traces[0]).y == pytest.approx([3, 9, 19])
     session.exclude("T", [0])
     assert session.source.series(trace).excluded.tolist() == [True, False, False]
+
+
+def test_residuals_disappear_when_x_becomes_text(tmp_path):
+    session = Session()
+    session.new_table("T", {"x": [1.0, 2, 3], "y": [1.0, 2, 3.5]})
+    graph = session.plot("T", "x", "y")
+    session.fit("T", "x", "y", graph=graph, residuals=True)
+    session.set_column("T", "x", ["a", "b", "c"])
+    assert session.export(graph, tmp_path / "a.png").exists()

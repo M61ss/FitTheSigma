@@ -61,6 +61,8 @@ def find_inno() -> str:
 
 def package() -> Path:
     if sys.platform == "win32":
+        portable = DIST / f"Plotessa-{__version__}-windows-portable"
+        print(f"Package: {shutil.make_archive(str(portable), 'zip', DIST, 'Plotessa')}")
         subprocess.run([find_inno(), f"/DVersion={__version__}", str(ROOT / "packaging" / "windows.iss")], check=True)
         return DIST / f"Plotessa-{__version__}-windows-setup.exe"
     machine = platform.machine()

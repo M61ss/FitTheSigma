@@ -49,6 +49,7 @@ Three ideas hold everything up:
 | `expressions.py` | formulas written by the user, and propagation of uncertainties |
 | `numbers.py` | reading "1,5" and writing "(9.81 ± 0.05)" with the right digits |
 | `times.py` | dates and durations: read as text, stored as seconds, written in ISO format |
+| `checks.py` | which values can be used: applied after every command and on opening a file |
 | `errors.py` | `PlotessaError`: a problem to explain to the user, not a defect of the program |
 
 Objects have a name, which the user can change, and an `id`, which does not change. Internal links (the column of a trace, the
@@ -56,7 +57,18 @@ data of a fit) use the `id`, so renaming breaks nothing. Commands use names, so 
 
 **Formulas.** A formula is stored in the project file and recalculated on opening, so it must not be able to run other code.
 The text becomes a syntax tree (`ast`) and every node must appear in a list of allowed ones: numbers, operators, known names,
-calls to known functions. Everything else is refused before calculating.
+calls to known functions. Everything else is refused before calculating. The number of arguments is checked too, because NumPy
+takes an extra one as the place to write the result.
+
+**Files that may be hostile.** `project.read_state` refuses arrays whose declared size is not that of their data, reads each
+array once however many times it is mentioned, and passes every item to `checks.damaged`, so the drawing code can trust what it
+gets. HDF5 links to other folders are ignored, texts written to Excel stay texts, and names that reach a label or a tooltip are
+never read as HTML (`widgets.label`, `widgets.plain_tip`). `tests/test_safety.py` holds the cases, and also damages real projects
+at random.
+
+**What is calculated again.** Arrays never change in place, so a table with the same arrays, formulas and uncertainties gives
+the same results: `Table.state` sums that up. `Project` uses it to recalculate only the tables that changed, `Source` to keep
+curves, uncertainties and limits. Changing a colour with a million points on screen costs only the drawing.
 
 **Uncertainties.** `propagate` moves each quantity by its uncertainty, up and down, and adds the effects on the result in
 quadrature. This works for any formula without deriving by hand. Functions of the whole column (`mean`, `cumsum`…) mix the
@@ -80,7 +92,9 @@ running. Increase `FORMAT_VERSION` when earlier versions could no longer read th
 | `operations.py` | transforms, filters, peaks, statistics… each declared with `@operation` |
 | `report.py` | the results in words |
 
-**Fits.** They use `scipy.optimize.least_squares`. With uncertainties on x, the weight of each point comes from
+**Fits.** They use `scipy.optimize.least_squares`. The starting values must not depend on units or on the number of points:
+tests try 1e-12 and 1e6, 25 points and 40,000. SciPy is written `scipy.signal.x`, not imported by parts, because it takes seconds
+to load: `app.py` does it in the background once the window is open. With uncertainties on x, the weight of each point comes from
 `σ² = σy² + (f'(x)·σx)²`, recalculated at every step. Parameters are divided by their starting size, otherwise values such as
 1e-19 next to 300 would prevent convergence. The covariance comes from the singular value decomposition of the Jacobian,
 which also reveals parameters that cannot be determined.
@@ -114,7 +128,7 @@ Regular numeric files take a fast path through NumPy.
 
 Everything is measured in twentieths of a point, and the caller applies the scale. With many points, only what can be told
 apart is drawn: for a line, the minimum and maximum of each pixel; for markers, above 20,000, a small image. A million points
-redraw in about 70 ms.
+redraw in 0.1 to 0.3 s.
 
 `Trace.factor` and `Trace.offset` move only the drawing: `Source` applies them to the arrays ready to draw, while fits and
 analysis always read the original data.
@@ -158,6 +172,7 @@ and know nothing about languages. `tests/test_i18n.py` reads the code and fails 
 | `test_io.py` | reading files of several kinds, and oddities |
 | `test_times.py` | dates and durations, from the file to the axis |
 | `test_plotting.py` | ticks, text, export |
+| `test_safety.py` | hostile and damaged files end in a message |
 | `test_ui.py` | the real window, with simulated keys and mouse |
 | `test_i18n.py`, `test_docs.py` | complete translations, working examples in the guide |
 
@@ -167,7 +182,7 @@ Qt runs on the `offscreen` platform, without showing windows. On Windows that pl
 ## Packages
 
 `packaging/build.py` makes the stand-alone app with PyInstaller, starts it with `--self-test` (opens the examples, exports,
-reads back) and, with `--package`, produces the file to distribute: an Inno Setup installer on Windows, `.dmg` on macOS,
+reads back) and, with `--package`, produces the files to distribute: an Inno Setup installer and a ZIP to run without installing on Windows, `.dmg` on macOS,
 `.tar.gz` with an install script on Linux. GitHub Actions does the same on the three systems for every `vX.Y.Z` tag.
 
 ## Decisions
