@@ -17,7 +17,7 @@ from plotessa.plotting import markup
 from plotessa.ui.context import Context
 from plotessa.ui.data_picker import DataPicker
 from plotessa.ui.properties import Page
-from plotessa.ui.widgets import Check, Choice, NumberEdit, TextEdit, button, label
+from plotessa.ui.widgets import Check, Choice, NumberEdit, TextEdit, button, label, plain_tip
 
 
 def rich(text: str) -> str:
@@ -33,7 +33,7 @@ class ParameterRow:
     def __init__(self, panel: FitPanel, grid: QGridLayout, row: int, name: str):
         self.name = name
         self.title = QLabel(rich(markup.escape(name)))
-        self.title.setToolTip(name)
+        self.title.setToolTip(plain_tip(name))
         self.value = NumberEdit(placeholder=tr("Automatic"))
         self.hold = QCheckBox()
         self.hold.setToolTip(tr("Keep this value fixed"))
@@ -72,7 +72,7 @@ class FitPanel(Page):
         self.expression = TextEdit("A*exp(-x/tau) + C")
         self.expression.setToolTip(tr("Every name other than x becomes a parameter"))
         s.row("y =", self.expression)
-        self.formula = label()
+        self.formula = label(rich=True)
         s.wide(self.formula)
         self.function = s
         self.sigma_y, self.sigma_x = Check(tr("Use uncertainties on y"), True), Check(tr("Use uncertainties on x"), True)
@@ -118,8 +118,7 @@ class FitPanel(Page):
         s.wide(button(tr("Fit several curves…"), self.fit_many, tip=tr("The same function on several columns, also with parameters in common")))
 
         self.result = s = self.section("Result")
-        self.outcome = label()
-        self.outcome.setTextFormat(Qt.TextFormat.RichText)
+        self.outcome = label(rich=True)
         self.outcome.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         s.wide(self.outcome)
         row = QHBoxLayout()

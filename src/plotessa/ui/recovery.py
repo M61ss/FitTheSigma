@@ -5,10 +5,11 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
-from plotessa.core.project import Project
+from plotessa.core.project import Project, write_state
 from plotessa.ui.settings import config_dir
 
 
@@ -41,14 +42,34 @@ def _alive(pid: int) -> bool:
     return True
 
 
+_writer: threading.Thread | None = None
+
+
 def write(project: Project) -> None:
-    base = folder() / str(os.getpid())
-    project.save(base.with_suffix(".plotessa"), remember=False)
-    base.with_suffix(".json").write_text(
-        json.dumps({"path": str(project.path) if project.path else "", "time": time.time()}), "utf-8")
+    """Copy the project now, and write the copy without making the user wait: large ones take seconds."""
+    global _writer
+    if _writer is not None and _writer.is_alive():
+        return  # a slow disk is still busy with the copy before
+    state, base = project.snapshot(), folder() / str(os.getpid())
+    info = json.dumps({"path": str(project.path) if project.path else "", "time": time.time()})
+
+    def work():
+        with contextlib.suppress(OSError):  # a full disk is reported when the user saves
+            write_state(state, base.with_suffix(".plotessa"))
+            base.with_suffix(".json").write_text(info, "utf-8")
+
+    _writer = threading.Thread(target=work, name="recovery copy")
+    _writer.start()
+
+
+def wait() -> None:
+    """Until the copy being written is complete."""
+    if _writer is not None:
+        _writer.join()
 
 
 def discard(copy: Path | None = None) -> None:
+    wait()
     base = copy or folder() / f"{os.getpid()}.plotessa"
     for suffix in (".plotessa", ".json"):
         with contextlib.suppress(OSError):

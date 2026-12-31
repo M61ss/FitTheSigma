@@ -490,6 +490,7 @@ def test_importing_and_dropping_files(window, tmp_path, messages):
 def test_recovery_after_a_crash(window, tmp_path):
     line_graph(window)
     recovery.write(window.ctx.project)
+    recovery.wait()
     own = next(recovery.folder().glob("*.plotessa"))
     assert recovery.abandoned() == [], "the running copy is not offered"
     crashed = own.with_name("999999999.plotessa")

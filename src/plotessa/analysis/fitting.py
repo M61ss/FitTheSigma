@@ -6,7 +6,7 @@ import hashlib
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy import optimize, stats
+import scipy  # loaded in parts, when first used
 
 from plotessa.analysis.models import Model
 from plotessa.core.errors import PlotessaError
@@ -145,9 +145,11 @@ def fit(model: Model, x, y, sigma_y=None, sigma_x=None, start=None, fixed=None, 
         def scaled(u):
             return residuals(u * size)
 
-        best = optimize.least_squares(scaled, p0[free] / size, jac="3-point",
-                                      bounds=(lower[free] / size, upper[free] / size), x_scale="jac",
-                                      ftol=tolerance, xtol=tolerance, gtol=tolerance, max_nfev=500 * (n_free + 1))
+        with np.errstate(all="ignore"):  # trials far from the solution may overflow
+            best = scipy.optimize.least_squares(scaled, p0[free] / size, jac="3-point",
+                                                bounds=(lower[free] / size, upper[free] / size), x_scale="jac",
+                                                ftol=tolerance, xtol=tolerance, gtol=tolerance,
+                                                max_nfev=500 * (n_free + 1))
         p = full(best.x * size)
         if best.status <= 0:
             warnings.append("The fit stopped before converging. Try better starting values.")
@@ -190,7 +192,7 @@ def fit(model: Model, x, y, sigma_y=None, sigma_x=None, start=None, fixed=None, 
         "points": len(x), "dof": dof, "rss": rss,
         "r2": 1 - rss / tss if tss > 0 else None,
         "chi2": chi2, "chi2_reduced": chi2 / dof if weighted and dof > 0 else None,
-        "p_value": float(stats.chi2.sf(chi2, dof)) if weighted and dof > 0 else None,
+        "p_value": float(scipy.special.chdtrc(dof, chi2)) if weighted and dof > 0 else None,
         "residual_sd": float(np.sqrt(rss / dof)) if dof > 0 else None,
         "weighted": weighted,
     }
@@ -307,7 +309,7 @@ def band(model: Model, x, p, covariance, dof: int, weighted: bool, level: float 
     if residual_sd is not None:
         variance = variance + residual_sd**2
     tail = 0.5 + level / 2
-    factor = stats.norm.ppf(tail) if weighted or dof <= 0 else stats.t.ppf(tail, dof)
+    factor = scipy.special.ndtri(tail) if weighted or dof <= 0 else scipy.special.stdtrit(dof, tail)
     return factor * np.sqrt(np.maximum(variance, 0))
 
 

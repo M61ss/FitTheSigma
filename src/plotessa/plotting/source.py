@@ -10,7 +10,7 @@ import numpy as np
 from plotessa.analysis import fitting, models
 from plotessa.core.errors import PlotessaError
 from plotessa.core.expressions import parse
-from plotessa.core.model import Fit, Matrix, Trace
+from plotessa.core.model import Fit, Matrix, Table, Trace
 from plotessa.core.project import Project
 from plotessa.plotting.markup import escape
 
@@ -31,24 +31,65 @@ class Source:
     def __init__(self, project: Project, translate=lambda text: text):
         self.project = project
         self.translate = translate  # for the few words that appear in figures by default
-        self._series: dict[str, Series | None] = {}
+        self._series: dict[str, tuple[tuple, Series | None, object]] = {}  # what it was made from, the result, the arrays used
+        self._sigmas: dict[tuple[str, str], tuple[tuple, np.ndarray | None, object]] = {}
+        self._states: dict[str, tuple[tuple, object]] = {}
+        self._current: set[str] = set()  # traces already compared with the project after its last change
         self._models: dict[str, models.Model] = {}
         self.limits: dict[tuple, tuple[float, float] | None] = {}  # filled by Figure
 
     def invalidate(self) -> None:
-        self._series.clear()
+        """The project changed. What did not change is noticed and kept, so a new colour costs nothing."""
+        self._current.clear()
+        self._states.clear()
         self._models.clear()
-        self.limits.clear()
+        alive = {t.id for g in self.project.graphs for p in g.panels for t in p.traces}
+        self._series = {k: v for k, v in self._series.items() if k in alive}
+        self.limits = {k: v for k, v in self.limits.items() if k[0] in alive}
+        tables = {t.id for t in self.project.tables}
+        self._sigmas = {k: v for k, v in self._sigmas.items() if k[0] in tables}
 
     # data
 
     def series(self, trace: Trace) -> Series | None:
-        if trace.id not in self._series:
-            try:
-                self._series[trace.id] = self._load(trace)
-            except PlotessaError:
-                self._series[trace.id] = None
-        return self._series[trace.id]
+        if trace.id not in self._current:
+            key, arrays = self._made_from(trace)
+            if trace.id not in self._series or self._series[trace.id][0] != key:
+                try:
+                    found = self._load(trace)
+                except PlotessaError:
+                    found = None
+                self._series[trace.id] = key, found, arrays
+                self.limits = {k: v for k, v in self.limits.items() if k[0] != trace.id}
+            self._current.add(trace.id)
+        return self._series[trace.id][1]
+
+    def _state(self, table: Table) -> tuple[tuple, object]:
+        if table.id not in self._states:
+            state, arrays = table.state()
+            self._states[table.id] = (state, tuple(table.excluded)), arrays
+        return self._states[table.id]
+
+    def _made_from(self, trace: Trace) -> tuple[tuple, object]:
+        """Everything the numbers of a trace depend on."""
+        fit = self.fit(trace) if trace.kind == "residuals" else None
+        table = self.project.get(fit.table if fit else trace.table)
+        state, arrays = self._state(table) if isinstance(table, Table) else ((), None)
+        settings = (trace.kind, trace.table, trace.x, trace.y, trace.factor, trace.offset)
+        if fit:
+            settings += (fit.id, fit.x, fit.y, repr(fit.model), fit.x_origin, fit.x_min, fit.x_max, fit.use_sigma_y,
+                         tuple(p.value for p in fit.parameters))
+        return (settings, state), arrays
+
+    def sigma(self, table: Table, column) -> np.ndarray | None:
+        """Uncertainties of a column, calculated again only if the table changed."""
+        if column.uncertainty.kind != "auto":
+            return table.sigma(column)
+        (state, _), arrays = self._state(table)
+        key = table.id, column.id
+        if key not in self._sigmas or self._sigmas[key][0] != state:
+            self._sigmas[key] = state, table.sigma(column), arrays
+        return self._sigmas[key][1]
 
     def _load(self, trace: Trace) -> Series | None:
         if trace.kind == "xy":
@@ -60,7 +101,7 @@ class Source:
             if y is None or y.is_text or (trace.x and (x is None or x.is_text)):
                 return None
             xs = x.values if x is not None else np.arange(len(y.values), dtype=float)
-            out = Series(xs, y.values, table.sigma(x) if x is not None else None, table.sigma(y))
+            out = Series(xs, y.values, self.sigma(table, x) if x is not None else None, self.sigma(table, y))
             if table.excluded:
                 out.excluded = ~table.included()
         elif trace.kind == "residuals":
@@ -78,7 +119,7 @@ class Source:
             if fit.x_max is not None:
                 keep &= xs <= fit.x_max
             residual = y.values[keep] - self.model(fit)(xs[keep] - fit.x_origin, *fit.values())
-            sigma = table.sigma(y) if fit.use_sigma_y else None
+            sigma = self.sigma(table, y) if fit.use_sigma_y else None
             out = Series(xs[keep], residual, None, None if sigma is None else sigma[keep])
         else:
             return None

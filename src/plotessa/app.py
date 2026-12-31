@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -105,9 +107,16 @@ def main(argv: list[str] | None = None) -> int:
         QTimer.singleShot(0, lambda: application.window.import_files(files))
     else:
         QTimer.singleShot(0, lambda: application.window.offer_recovery())
+    QTimer.singleShot(300, lambda: threading.Thread(target=_load_libraries, daemon=True).start())
     if "--self-test" in argv:  # used to check packaged builds: open an example, draw it, quit
         QTimer.singleShot(500, lambda: _self_test(application))
     return qt.exec()
+
+
+def _load_libraries() -> None:
+    """SciPy takes seconds to load. The window opens without it, and this prepares it for the first fit."""
+    for name in ("special", "linalg", "optimize", "signal", "ndimage", "interpolate", "stats"):
+        importlib.import_module(f"scipy.{name}")
 
 
 def _self_test(application: Application) -> None:

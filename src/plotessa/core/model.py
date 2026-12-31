@@ -222,7 +222,16 @@ class Table:
 
         for c in self.columns:
             compute(c)
-        self.excluded = sorted({r for r in self.excluded if 0 <= r < self.rows})
+
+    def state(self) -> tuple[tuple, list]:
+        """Everything the calculated values and uncertainties depend on, and the arrays it refers to.
+
+        Arrays are never changed in place, so the same array means the same values. The caller
+        keeps the arrays: otherwise another one could later get the same ``id``.
+        """
+        arrays = [c.values for c in self.columns]
+        return tuple((c.id, c.name, c.formula, c.error, c.uncertainty.kind, c.uncertainty.value, c.uncertainty.column, id(a))
+                     for c, a in zip(self.columns, arrays)), arrays
 
     def rename_column(self, column: Column, name: str) -> None:
         name = name.strip()

@@ -21,6 +21,7 @@ import numpy as np
 from plotessa.analysis import fitting, models, report
 from plotessa.analysis.operations import OPERATIONS, Data, Output
 from plotessa.core import times
+from plotessa.core.checks import out_of_range
 from plotessa.core.errors import PlotessaError
 from plotessa.core.model import (
     Annotation,
@@ -263,6 +264,8 @@ class Session:
             elif isinstance(current, float) and value is not None:
                 value = float(value)
             setattr(target, key, value)
+        if name := out_of_range(target):
+            raise PlotessaError(f"{name}: {getattr(target, name)} is out of range")
 
     # --- project ----------------------------------------------------------------------
 
@@ -577,7 +580,7 @@ class Session:
     @command("New matrix")
     def new_matrix(self, name: str, values, x0: float = 0.0, dx: float = 1.0, y0: float = 0.0, dy: float = 1.0) -> str:
         array = np.array(values, float)
-        if array.ndim != 2:
+        if array.ndim != 2 or not array.size:
             raise PlotessaError("A matrix needs rows and columns")
         self.project.matrices.append(Matrix(self.project.unique_name(name), frozen(array), x0, dx, y0, dy))
         return self.project.matrices[-1].name
@@ -644,8 +647,9 @@ class Session:
     def plot_matrix(self, matrix: str, contours: int = 0, image: bool = True, colormap: str = "viridis") -> str:
         m = self.project.by_name("matrices", matrix)
         g = self._new_graph(m.name)
-        g.panels[0].traces.append(Trace(kind="image", matrix=m.id, contours=contours, show_image=image, colormap=colormap,
-                                        marker="none"))
+        trace = Trace(kind="image", matrix=m.id, colormap=colormap, marker="none")
+        self._assign(trace, {"contours": contours, "show_image": image})
+        g.panels[0].traces.append(trace)
         return g.name
 
     @command("Plot function")

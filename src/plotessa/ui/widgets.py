@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from collections.abc import Callable, Iterable
 
 from PySide6.QtCore import QPoint, QRectF, QSignalBlocker, QSize, Qt, Signal
@@ -56,7 +57,7 @@ class NumberEdit(QLineEdit):
         self._last = value
         self.setText("" if value is None else f"{value:.10g}" if self.kind == "number" else times.write(value, self.kind, 0))
         if self.kind != "number":  # the field is often narrower than a date
-            self.setToolTip(self.text())
+            self.setToolTip(plain_tip(self.text()))
         self.setCursorPosition(0)
         self._mark(True)
 
@@ -231,7 +232,9 @@ class Section(QWidget):
         self.button.setIcon(icons.icon("down" if on else "right", theme.current.muted))
 
     def row(self, label: str, widget) -> QLabel:
-        text = QLabel(label)
+        text = QLabel()
+        text.setTextFormat(Qt.TextFormat.PlainText)
+        text.setText(label)
         self.form.addRow(text, widget)
         if isinstance(widget, QWidget):
             text.setBuddy(widget)
@@ -243,8 +246,16 @@ class Section(QWidget):
         self.form.addRow(widget)
 
 
-def label(text: str = "", role: str = "", wrap: bool = True) -> QLabel:
-    out = QLabel(text)
+def plain_tip(text: str) -> str:
+    """Text for a tooltip that contains names from files. Qt would read "<img src=...>" as HTML and open the address."""
+    return f"<span>{html.escape(text)}</span>".replace("\n", "<br>") if "<" in text else text
+
+
+def label(text: str = "", role: str = "", wrap: bool = True, rich: bool = False) -> QLabel:
+    """``rich`` allows HTML. Never use it for names or texts from files without html.escape."""
+    out = QLabel()
+    out.setTextFormat(Qt.TextFormat.RichText if rich else Qt.TextFormat.PlainText)
+    out.setText(text)
     out.setWordWrap(wrap)
     if role:
         out.setProperty("role", role)

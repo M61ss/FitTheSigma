@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
-from scipy import special
+import scipy  # its parts are loaded when first used, which keeps the start of the app quick
 
 from plotessa.core.errors import PlotessaError
 
@@ -37,6 +37,10 @@ def _diff(a):
     return np.concatenate([[np.nan], np.diff(a)]) if a.ndim else np.nan
 
 
+def _where(condition, a, b):
+    return np.where(condition, a, b)
+
+
 # Functions that act on each row independently: uncertainties can be propagated through them.
 ELEMENTWISE: dict[str, Callable] = {
     "sin": np.sin, "cos": np.cos, "tan": np.tan,
@@ -46,10 +50,10 @@ ELEMENTWISE: dict[str, Callable] = {
     "asinh": np.arcsinh, "acosh": np.arccosh, "atanh": np.arctanh,
     "exp": np.exp, "ln": np.log, "log10": np.log10, "log2": np.log2,
     "sqrt": np.sqrt, "cbrt": np.cbrt, "abs": np.abs, "sign": np.sign,
-    "floor": np.floor, "ceil": np.ceil, "round": np.round,
-    "erf": special.erf, "erfc": special.erfc, "gamma": special.gamma,
-    "besselj": special.jv, "heaviside": lambda x: np.heaviside(x, 0.5), "sinc": lambda x: np.sinc(np.asarray(x) / np.pi),
-    "where": np.where, "hypot": np.hypot,
+    "floor": np.floor, "ceil": np.ceil, "round": lambda x, n=0: np.round(x, int(n)),
+    "erf": lambda x: scipy.special.erf(x), "erfc": lambda x: scipy.special.erfc(x), "gamma": lambda x: scipy.special.gamma(x),
+    "besselj": lambda n, x: scipy.special.jv(n, x), "heaviside": lambda x: np.heaviside(x, 0.5), "sinc": lambda x: np.sinc(np.asarray(x) / np.pi),
+    "where": _where, "hypot": np.hypot,
     "deg": np.degrees, "rad": np.radians,
     "gauss": lambda x, mu, sigma: np.exp(-0.5 * ((x - mu) / sigma) ** 2),
     "lorentz": lambda x, x0, w: 1.0 / (1.0 + ((x - x0) / (w / 2.0)) ** 2),
@@ -65,6 +69,23 @@ AGGREGATE: dict[str, Callable] = {
 }
 
 FUNCTIONS = {**ELEMENTWISE, **AGGREGATE}
+
+# How to write the functions that do not take exactly one value; "..." is any number of values.
+# This is checked because NumPy would use an extra argument as the place to write the result.
+USAGE = {
+    "atan2": "atan2(y, x)", "arctan2": "arctan2(y, x)", "hypot": "hypot(a, b)", "besselj": "besselj(n, x)",
+    "where": "where(condition, a, b)", "gauss": "gauss(x, mu, sigma)", "lorentz": "lorentz(x, x0, w)",
+    "round": "round(x, [decimals])", "gradient": "gradient(y, [x])", "min": "min(a, ...)", "max": "max(a, ...)",
+}
+
+
+def _check_count(name: str, count: int) -> None:
+    usage = USAGE.get(name, f"{name}(x)")
+    places = usage[usage.index("(") + 1 : -1].split(", ")
+    needed = sum(p != "..." and p[0] != "[" for p in places)
+    if count < needed or (count > len(places) and "..." not in places):
+        raise ExpressionError(f"Wrong number of values: write {usage}")
+
 
 # SI values, CODATA 2018 (exact where the SI defines them).
 CONSTANTS: dict[str, float] = {
@@ -117,7 +138,7 @@ class Expression:
             return math.nan if isinstance(result, complex) else result
         except ExpressionError:
             raise
-        except (TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
+        except (TypeError, ValueError, ArithmeticError, IndexError, MemoryError, RecursionError) as exc:
             raise ExpressionError(f"The formula cannot be calculated: {exc}") from exc
 
 
@@ -164,6 +185,7 @@ class _Checker(ast.NodeTransformer):
             raise ExpressionError("log is ambiguous: write ln for the natural logarithm or log10 for base 10")
         if name not in FUNCTIONS:
             raise ExpressionError(f"Unknown function: {name}")
+        _check_count(name, len(node.args))
         self.functions.add(name)
         node.args = [self.visit(a) for a in node.args]
         node.func = ast.Name(id=f"__f_{name}", ctx=ast.Load())

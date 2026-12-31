@@ -25,7 +25,7 @@ from plotessa.core.numbers import format_number
 from plotessa.i18n import tr
 from plotessa.ui import icons, theme
 from plotessa.ui.context import Context
-from plotessa.ui.widgets import popup, tool
+from plotessa.ui.widgets import plain_tip, popup, tool
 
 SPARE_ROWS, SPARE_COLUMNS = 40, 2
 
@@ -127,7 +127,7 @@ class TableModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.ToolTipRole:
             parts = [column.label, f"= {column.formula}" if column.formula else "", uncertainty_text(self._table, column),
                      column.comment, tr(column.error) if column.error else ""]
-            return "\n".join(p for p in parts if p)
+            return plain_tip("\n".join(p for p in parts if p))
         if role == Qt.ItemDataRole.ForegroundRole and column.error:
             return QColor(theme.current.error)
         return None
