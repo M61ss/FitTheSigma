@@ -25,7 +25,8 @@ class Scale:
     high: float
     log: bool = False
     reversed: bool = False
-    kind: str = "number"  # number | date | time
+    kind: str = "number"  # number | date | time | name
+    names: tuple[str, ...] = ()  # for "name": what stands at 0, 1, 2...
 
     def __post_init__(self):
         if self.log:
@@ -64,9 +65,10 @@ def automatic_limits(low: float | None, high: float | None, log: bool, pad: bool
     return low - margin, high + margin
 
 
-def make_scale(axis, low: float | None, high: float | None, pad: bool = True, kind: str = "number") -> Scale:
+def make_scale(axis, low: float | None, high: float | None, pad: bool = True, kind: str = "number",
+               names: tuple[str, ...] = ()) -> Scale:
     """Combine the limits set by the user with those of the data."""
-    log = axis.scale == "log"
+    log = axis.scale == "log" and kind != "name"
     auto = automatic_limits(low, high, log, pad)
     a = axis.min if axis.min is not None and math.isfinite(axis.min) and not (log and axis.min <= 0) else auto[0]
     b = axis.max if axis.max is not None and math.isfinite(axis.max) and not (log and axis.max <= 0) else auto[1]
@@ -77,7 +79,7 @@ def make_scale(axis, low: float | None, high: float | None, pad: bool = True, ki
         a, b = automatic_limits(a, a, log)
     if log and b / a < 1 + 1e-9:
         a, b = a / 3, a * 3
-    return Scale(a, b, log, flipped, kind)
+    return Scale(a, b, log, flipped, kind, names)
 
 
 def nice_step(raw: float) -> tuple[float, int]:
@@ -91,6 +93,8 @@ def nice_step(raw: float) -> tuple[float, int]:
 
 def ticks(scale: Scale, target: int) -> tuple[list[Tick], list[float], int]:
     """Major ticks, minor tick positions, and a power of ten shared by all labels (0: none)."""
+    if scale.kind == "name":
+        return _name_ticks(scale, max(1, target)), [], 0
     target = max(2, target)
     if scale.log:
         return (*_log_ticks(scale, target), 0)
@@ -125,6 +129,15 @@ def ticks(scale: Scale, target: int) -> tuple[list[Tick], list[float], int]:
             text = text.lstrip("-")
         out.append(Tick(v, text.replace("-", "−")))
     return out, minors, power
+
+
+def _name_ticks(scale: Scale, target: int) -> list[Tick]:
+    first, last = max(math.ceil(scale.low), 0), min(math.floor(scale.high), len(scale.names) - 1)
+    step = max(1, math.ceil((last - first + 1) / target))
+    def short(name: str) -> str:
+        return name if len(name) <= 80 else name[:79].rstrip("\\") + "…"
+
+    return [Tick(float(k), short(scale.names[k])) for k in range(first, last + 1, step)]
 
 
 # Steps that suit a clock, in seconds, and how many minor intervals each takes.

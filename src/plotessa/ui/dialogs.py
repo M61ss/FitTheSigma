@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from plotessa import APP_NAME, __version__
 from plotessa.analysis import models
+from plotessa.analysis.matrices import GRID_METHODS
 from plotessa.core import times
 from plotessa.core.errors import PlotessaError
 from plotessa.core.expressions import CONSTANTS, FUNCTIONS, free_parameters, parse, propagate, quote
@@ -43,7 +44,7 @@ from plotessa.ui.context import Context
 from plotessa.ui.widgets import Check, Choice, NumberEdit, button, label
 
 STYLE_NAMES = (("points", "Points"), ("line", "Line"), ("both", "Points and line"), ("bars", "Bars"), ("step", "Steps"),
-               ("stems", "Stems"))
+               ("stems", "Stems"), ("box", "Box plot"))
 
 
 class Dialog(QDialog):
@@ -257,6 +258,7 @@ class PlotDialog(Dialog):
         self.y.setAccessibleName("y")
         self.y.itemChanged.connect(self._check)
         self.style_ = Choice((v, tr(t)) for v, t in STYLE_NAMES)
+        self.style_.chosen.connect(self._style_chosen)
         self.axis = Choice((("left", tr("Left")), ("right", tr("Right"))))
         self.form.addRow(tr("Table"), self.table)
         self.form.addRow("x", self.x)
@@ -267,20 +269,36 @@ class PlotDialog(Dialog):
         self._fill()
 
     def _fill(self) -> None:
-        columns = numeric_columns(self.ctx, self.table.currentData())
-        self.x.set_options([(None, tr("Row number")), *((c.name, c.label) for c in columns)], keep=False)
-        if len(columns) > 1:
-            self.x.set_value(columns[0].name)
+        table = self.table.currentData()
+        self.columns = self.ctx.project.by_name("tables", table).columns if table else []
+        self._fill_x()
+        self.x.set_value(None)
+        if len(self.columns) > 1 and any(not c.is_text for c in self.columns[1:]):
+            self.x.set_value(self.columns[0].name)
+            if self.columns[0].is_text and self.style_.currentData() == "points":
+                self.style_.set_value("bars")
         self._fill_y()
+
+    def _fill_x(self) -> None:
+        nothing = tr("One box for each column") if self.style_.currentData() == "box" else tr("Row number")
+        self.x.set_options([(None, nothing), *((c.name, c.label) for c in self.columns)])
+
+    def _style_chosen(self) -> None:
+        self._fill_x()
+        x = next((c for c in self.columns if c.name == self.x.currentData()), None)
+        if self.style_.currentData() == "box" and x is not None and not x.is_text:  # rarely are numbers groups
+            self.x.set_value(None)
+            self._fill_y()
 
     def _fill_y(self) -> None:
         columns = numeric_columns(self.ctx, self.table.currentData())
         sources = {c.uncertainty.column for c in columns}
-        first = next((c.name for c in columns if c.name != self.x.currentData() and c.id not in sources), None)
+        free = [c.name for c in columns if c.name != self.x.currentData() and c.id not in sources]
+        ticked = free if self.style_.currentData() == "box" and self.x.currentData() is None else free[:1]
         self.y.clear()
         for c in columns:
             if c.name != self.x.currentData():
-                _checkable(self.y, c.label, c.name, c.name == first)
+                _checkable(self.y, c.label, c.name, c.name in ticked)
         self._check()
 
     def chosen(self) -> list[str]:
@@ -296,6 +314,53 @@ class PlotDialog(Dialog):
         if name:
             self.ctx.open_item.emit(self.ctx.project.by_name("graphs", name).id)
             super().accept()
+
+
+class MatrixDialog(Dialog):
+    """Turn three columns of a table into a matrix."""
+
+    def __init__(self, ctx: Context, parent=None):
+        super().__init__(parent, tr("Matrix from columns"), tr("Create"), 440)
+        self.ctx = ctx
+        self.table = Choice((t.name, t.name) for t in ctx.project.tables if sum(not c.is_text for c in t.columns) > 2)
+        self.table.set_value(ctx.item.name if isinstance(ctx.item, Table) else None)
+        self.table.chosen.connect(self._fill)
+        self.form.addRow(tr("Table"), self.table)
+        self.axes = {k: Choice() for k in "xyz"}
+        for key, w in self.axes.items():
+            self.form.addRow(key, w)
+        self.method = Choice((v, tr(t)) for v, t in GRID_METHODS)
+        self.form.addRow(tr("Method"), self.method)
+        self.sizes = {}
+        for key, title in (("columns", "Columns"), ("rows", "Rows")):
+            self.sizes[key] = NumberEdit(placeholder=tr("Automatic"), integer=True)
+            self.form.addRow(tr(title), self.sizes[key])
+        self.draw = Check(tr("Plot the result"), True)
+        self.form.addRow(self.draw)
+        self.insert(label(tr("Points already on a regular grid keep it. The others are interpolated, or averaged in each cell."),
+                          "muted"))
+        self._fill()
+
+    def _fill(self) -> None:
+        columns = numeric_columns(self.ctx, self.table.currentData())
+        for i, w in enumerate(self.axes.values()):
+            w.set_options([(c.name, c.label) for c in columns], keep=False)
+            if i < len(columns):
+                w.set_value(columns[i].name)
+        self.ok.setEnabled(len(columns) > 2)
+
+    def accept(self):
+        extra = {k: w.value() for k, w in self.sizes.items() if w.value()}
+        if self.method.currentData() != "linear":
+            extra["method"] = self.method.currentData()
+        name = self.ctx.do(self.ctx.session.to_matrix, self.table.currentData(), *(w.currentData() for w in self.axes.values()),
+                           **extra)
+        if name is None:
+            return
+        graph = self.ctx.do(self.ctx.session.plot_matrix, name) if self.draw.isChecked() else None
+        section, name = ("graphs", graph) if graph else ("matrices", name)
+        self.ctx.open_item.emit(self.ctx.project.by_name(section, name).id)
+        super().accept()
 
 
 class FitManyDialog(Dialog):

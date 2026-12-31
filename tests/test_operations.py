@@ -98,3 +98,55 @@ def test_bad_input_is_explained():
                     ("smooth", {"method": "x"})]:
         with pytest.raises(PlotessaError):
             run(key, uneven, **kw)
+
+
+@pytest.mark.parametrize("value", [None, "many", float("nan"), float("inf")])
+def test_options_that_are_not_numbers(value):
+    for key, option in (("smooth", "window"), ("baseline", "stiffness")):
+        with pytest.raises(PlotessaError, match="number is needed|out of range"):
+            run(key, SINE, **{option: value})
+
+
+def test_welch_agrees_with_parseval():
+    t = np.arange(8192) / 1000
+    y = 3 * np.sin(2 * np.pi * 50 * t) + np.random.default_rng(0).normal(0, 0.5, len(t))
+    out = OPERATIONS["welch"].run(Data(t, y, x_unit="s", y_unit="V"))
+    f, density = out.columns[0][2], out.columns[1][2]
+    assert np.sum(density) * (f[1] - f[0]) == pytest.approx(y.var(), rel=0.05)
+    assert out.numbers["Main frequency"] == pytest.approx(50, abs=out.numbers["Resolution"])
+    assert out.columns[1][1] == "V²/Hz"
+
+
+def test_autocorrelation_finds_a_period_in_noise():
+    t = np.arange(4000) * 0.01
+    noise = np.random.default_rng(1).normal(0, 1, len(t))
+    out = OPERATIONS["autocorrelation"].run(Data(t, np.sin(2 * np.pi * t / 0.8) + noise))
+    assert out.numbers["Period"] == pytest.approx(0.8, abs=0.03) and out.columns[1][2][0] == pytest.approx(1)
+    assert "Period" not in OPERATIONS["autocorrelation"].run(Data(t, t)).numbers
+
+
+def test_envelope_of_a_modulated_wave():
+    t = np.arange(5000) / 1000
+    size = 2 + np.cos(2 * np.pi * 0.6 * t)
+    out = OPERATIONS["envelope"].run(Data(t, size * np.sin(2 * np.pi * 40 * t), x_unit="s"))
+    inside = slice(300, -300)
+    assert out.columns[1][2][inside] == pytest.approx(size[inside], abs=0.03)
+    assert out.numbers["Mean frequency"] == pytest.approx(40, rel=0.01)
+
+
+def test_spectrogram_follows_a_sweep():
+    t = np.arange(8000) / 1000 + 5
+    y = np.sin(2 * np.pi * (50 * (t - 5) + 15 * (t - 5) ** 2))  # from 50 Hz, 30 Hz more every second
+    m = OPERATIONS["spectrogram"].run(Data(t, y, "t", "V", "s", "V")).matrix
+    when = m.x0 + m.dx * np.arange(m.values.shape[1])
+    peak = m.y0 + m.dy * np.argmax(m.values, axis=0)
+    assert peak == pytest.approx(50 + 30 * (when - 5), abs=2 * m.dy)
+
+
+@pytest.mark.parametrize("key", ["welch", "autocorrelation", "envelope", "spectrogram"])
+def test_signals_that_are_flat_or_short(key):
+    for y in (np.zeros(50), np.arange(2.0), np.arange(5.0), np.ones(17)):
+        try:
+            OPERATIONS[key].run(Data(np.arange(len(y), dtype=float), y))
+        except PlotessaError as exc:
+            assert str(exc)

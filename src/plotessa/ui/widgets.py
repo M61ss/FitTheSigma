@@ -62,6 +62,7 @@ class NumberEdit(QLineEdit):
         self._mark(True)
 
     def set_kind(self, kind: str) -> None:
+        kind = kind if kind in ("date", "time") else "number"
         if kind != self.kind:
             value, self.kind = self._last, kind
             self.set_value(value)

@@ -60,7 +60,8 @@ def test_the_usage_of_every_function_works():
     (one_column({"$array": "a0"}), {"a0": npy("(1,)", bytes(8), "|O")}),
     (one_column({"$array": "missing"}), {}),
     (one_column(5), {}),
-], ids=["nesting", "huge shape", "two dimensions", "complex", "pickle", "missing", "number"])
+    (one_column(["a", {"b": 1}]), {}),
+], ids=["nesting", "huge shape", "two dimensions", "complex", "pickle", "missing", "number", "object as text"])
 def test_hostile_projects_are_refused(tmp_path, document, arrays):
     session = Session()
     session.new_note("Mine")
@@ -79,11 +80,22 @@ def test_an_array_used_many_times_is_read_once(tmp_path):
     assert len({c.values.__array_interface__["data"][0] for c in session.project.tables[0].columns}) == 1
 
 
-@pytest.mark.parametrize("example", range(len(EXAMPLES)))
+def names_and_boxes(sp):
+    sp.new_table("S", {"who": ["a", "b", "", "a", "c*"], "v": [1.0, 2, 3, 4, 5], "w": [5.0, 4, 3, 2, 1]})
+    graph = sp.plot("S", "who", ["v", "w"], "bars")
+    sp.layout(graph, 2, 1)
+    sp.plot("S", "who", ["v", "w"], "box", graph=graph, panel=1)
+    sp.plot("S", None, ["v", "w"], "box")
+
+
+SAMPLES = [*(make for _, _, make in EXAMPLES), names_and_boxes]
+
+
+@pytest.mark.parametrize("example", range(len(SAMPLES)))
 def test_damaged_projects_never_crash(tmp_path, example):
     """Random values in random places of a real project: it opens and draws, or it is refused."""
     session = Session()
-    EXAMPLES[example][2](session)
+    SAMPLES[example](session)
     original = session.save(tmp_path / "e.plotessa")
     with zipfile.ZipFile(original) as archive:
         text = archive.read("project.json")
@@ -98,7 +110,7 @@ def test_damaged_projects_never_crash(tmp_path, example):
     for _ in range(40):
         document = json.loads(text)
         for owner, key in rng.sample(list(places(document)), 2):
-            owner[key] = rng.choice([None, -1, 0, 1e308, float("nan"), float("inf"), "", "x", [], {}, [[]], True, 10**30,
+            owner[key] = rng.choice([None, -1, 0, 1e308, float("nan"), float("inf"), "", "x", [], {}, [[]], True, 10**30, "box",
                                      {"$array": "a0"}, {"$text": 5}, [1, "a"], "log", "fit"])
         damaged = Session()
         try:

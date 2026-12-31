@@ -256,7 +256,7 @@ def read_state(path: Path) -> dict:
                             arrays[key] = _read_array(archive, f"arrays/{key}.npy")
                         return arrays[key]
                     if "$text" in value:
-                        return np.array(value["$text"], dtype=object)
+                        return np.array([v if type(v) is str else str(v) for v in value["$text"]], dtype=object)
                     return {k: inject(v) for k, v in value.items()}
                 if isinstance(value, list):
                     return [inject(v) for v in value]

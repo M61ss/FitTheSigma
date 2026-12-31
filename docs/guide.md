@@ -90,12 +90,35 @@ single formula and shows how much each quantity weighs on the result.
 | Show everything again | Double-click, or Ctrl+0 |
 | Choose the x range for fits | Range tool, then drag. Its edges can be moved |
 | Leave a point out of fits | Exclude tool, then click the point. Click again to include it |
+| Measure on a curve | Cursor tool (Ctrl+J): see [below](#cursors) |
+| See the values along a line of an image | Profile tool, then drag the line |
 | Change an axis, a trace or the figure | Double-click it |
 | Move legend or text | Drag it |
 | Compare many curves | **Graph > Stack curves…** draws each one above the one before |
 
 **Properties** holds the rest: colours, markers, lines, logarithmic scales, second vertical axis, grids of panels,
 figure size in millimetres. The figure on screen is the figure you export, at the same proportions.
+
+### Cursors
+
+With the cursor tool, click a point of a curve for cursor A and another for B. Above the graph you read both positions, their
+differences, the slope between them, 1/Δx (the frequency, if they mark one period) and the mean of the points in between.
+
+Drag a cursor, or move the active one with the arrow keys: left and right go from point to point (ten at a time with Shift),
+up and down change curve, A and B choose the cursor. On fits and functions cursors stand anywhere. **Use as range** makes fits
+and analysis use only the data between them. Cursors are not saved with the project.
+
+### Names along the axis, and box plots
+
+If x is a column of text, its names stand along the axis. Bars of several columns are drawn side by side, with their error bars.
+
+**Box plot** summarises many values: the box goes from the first to the third quartile, the line is the median, the whiskers
+reach the last value within 1.5 times the height of the box, and the values beyond them are drawn one by one. There are two ways:
+
+- x is a column with the group of each value, such as the name of the sample: one box for each group.
+- x is **One box for each column**: the columns stand side by side.
+
+Move the pointer over a box to read its numbers.
 
 In labels, legends and text: `x^2` raises, `V_{max}` lowers, `*text*` is italic, `\alpha` writes α.
 
@@ -133,7 +156,7 @@ The **Analysis** menu and panel work on the chosen columns and range. Results go
 
 | Group | Operations |
 | --- | --- |
-| Signal | smooth, low-pass, high-pass and band filters, Fourier transform, correlation |
+| Signal | smooth, low-pass, high-pass and band filters, Fourier transform, averaged spectrum (Welch), spectrogram, correlation, autocorrelation, envelope |
 | Calculus | derivative, integral |
 | Reshape | interpolate, average in groups, normalize, remove baseline |
 | Peaks and distributions | find peaks, histogram, level crossings |
@@ -142,7 +165,15 @@ The **Analysis** menu and panel work on the chosen columns and range. Results go
 ## Images and matrices
 
 Images and two-dimensional data become matrices with their own x and y scales. They can be drawn as an image, with
-contour lines, on a linear or logarithmic colour scale. **Extract profile** gives one line, or the average of all, as a table.
+contour lines, on a linear or logarithmic colour scale. **Extract profile** gives one row or column, or the average of all, as a
+table. On an image, the profile tool gives the values along any line you drag; the next line updates the same table and graph.
+
+**Data > Matrix from columns…** makes a matrix from three columns x, y, z. Points already on a regular grid keep it. The others
+are interpolated, or averaged in each cell. Where there are no points around, the matrix stays empty.
+
+**Analysis > Matrices** smooths, subtracts a background (a plane, a curved surface, the mean of each row), and calculates slope,
+Fourier transform, averages of blocks, or a formula: `z` is the value of a cell, `x` and `y` its position, and other matrices of
+the same size go by name, as in `z - [Dark]`. The result is always a new matrix.
 
 ## Exporting
 
@@ -215,6 +246,17 @@ sp.fit_many("Run", "t", ["V", "V2"], "exp", shared=["tau"], summary=True)
 sp.fit("Run", "t", "V", "exp_offset", simulate=500)  # errors by simulation
 ```
 
+Matrices, from scattered points to a profile:
+
+```python
+x, y = np.random.default_rng(0).random((2, 500))
+sp.new_table("Map", {"x (mm)": x, "y (mm)": y, "T (K)": 300 + 5 * x * y})
+m = sp.to_matrix("Map", "x", "y", "T", columns=50, rows=50)
+flat = sp.transform(m, "background", method="plane")
+sp.plot_matrix(flat, contours=5)
+print(sp.table(sp.line_profile(flat, (0.1, 0.1), (0.9, 0.9), width=3)).columns)
+```
+
 Main commands. `help(sp.fit)` in the console explains each one.
 
 | Command | What it does |
@@ -225,16 +267,18 @@ Main commands. `help(sp.fit)` in the console explains each one.
 | `plot`, `plot_function`, `plot_matrix` | make graphs |
 | `style`, `stack`, `axis`, `panel`, `graph`, `layout`, `annotate` | change graphs |
 | `fit`, `fit_many`, `analyze` | analysis |
-| `new_matrix`, `matrix`, `profile` | matrices |
+| `new_matrix`, `to_matrix`, `matrix`, `transform`, `profile`, `line_profile` | matrices |
 | `new`, `open`, `save`, `undo`, `redo` | project |
 
 Functions for `fit`: `line`, `proportional`, `constant`, `poly` (with `degree=3`), `exp`, `exp_offset`, `exp_double`,
 `gauss`, `lorentz`, `voigt`, `lognormal`, `multi_peak` (with `shape="gauss", count=2, baseline=1`), `sine`,
 `damped_sine`, `power`, `log`, `sigmoid`, `hill`, or a formula.
 
-Operations for `analyze`: `smooth`, `filter`, `fft`, `correlate`, `derivative`, `integral`, `interpolate`, `average`,
-`normalize`, `baseline`, `peaks`, `histogram`, `crossings`, `describe`, `weighted_mean`, `correlation`, `t_test`,
-`compare`, `normality`.
+Operations for `analyze`: `smooth`, `filter`, `fft`, `welch`, `spectrogram`, `correlate`, `autocorrelation`,
+`envelope`, `derivative`, `integral`, `interpolate`, `average`, `normalize`, `baseline`, `peaks`, `histogram`,
+`crossings`, `describe`, `weighted_mean`, `correlation`, `t_test`, `compare`, `normality`.
+
+Operations for `transform`: `smooth`, `background`, `gradient`, `scale`, `bin`, `turn`, `fft`, `formula`.
 
 ```python
 out = sp.analyze("describe", "Run", None, "V")
@@ -251,6 +295,7 @@ print(out.numbers["Mean"])
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+T, Ctrl+Shift+F | New table, calculated column |
 | Ctrl+G, Ctrl+0 | New graph, show all data |
+| Ctrl+J | Cursors |
 | Ctrl+F, Ctrl+M | Fit panel, fit several curves |
 | Ctrl+U | Uncertainty calculator |
 | Ctrl+Shift+C | Copy the figure |

@@ -103,7 +103,8 @@ class DataPicker(QWidget):
         if isinstance(source, (Trace, Fit)) and source.table:
             self.table.set_value(source.table)
             self._fill_columns()
-            self.x.set_value(source.x or None)
+            if not self.x.set_value(source.x or None):  # x is a column of names
+                self.x.set_value(None)
             self.y.set_value(source.y)
         elif isinstance(item, Table):
             self.table.set_value(item.id)

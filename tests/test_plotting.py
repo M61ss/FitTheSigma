@@ -263,3 +263,96 @@ def test_residuals_disappear_when_x_becomes_text(tmp_path):
     session.fit("T", "x", "y", graph=graph, residuals=True)
     session.set_column("T", "x", ["a", "b", "c"])
     assert session.export(graph, tmp_path / "a.png").exists()
+
+
+class TestNames:
+    """Text along x, bars side by side and box plots."""
+
+    @pytest.fixture
+    def sp(self):
+        sp = Session()
+        sp.new_table("S", {"who": ["a_1", "b", "", "a_1", "c*"], "v": [1.0, 2, 3, 4, 5], "w": [5.0, 4, 3, 2, 1]})
+        return sp
+
+    @staticmethod
+    def geometry(sp, graph):
+        return Figure(sp.project.by_name("graphs", graph), sp.source).layout()[0]
+
+    def test_text_becomes_positions(self, sp):
+        g = sp.plot("S", "who", "v")
+        s = sp.source.series(sp.project.graphs[0].panels[0].traces[0])
+        assert s.x[[0, 1, 3, 4]].tolist() == [0, 1, 0, 2] and np.isnan(s.x[2])
+        scale = self.geometry(sp, g).x
+        assert (scale.kind, scale.low, scale.high) == ("name", -0.5, 2.5)
+        assert [markup.plain(t.label) for t in ticks(scale, 10)[0]] == ["a_1", "b", "c*"]
+
+    def test_bars_stand_side_by_side(self, sp):
+        sp.plot("S", "who", ["v", "w"], "bars")
+        a, b = (sp.source.series(t) for t in sp.project.graphs[0].panels[0].traces)
+        assert a.x[1] + a.width / 2 == pytest.approx(b.x[1] - b.width / 2) and a.x[1] + b.x[1] == pytest.approx(2)
+        sp.style(sp.project.graphs[0].name, 1, visible=False)
+        assert sp.source.series(sp.project.graphs[0].panels[0].traces[0]).x[1] == 1
+
+    def test_names_of_several_tables_share_the_axis(self, sp):
+        sp.new_table("T", {"who": ["c*", "new"], "v": [1.0, 2]})
+        g = sp.plot("S", "who", "v")
+        sp.plot("T", "who", "v", graph=g)
+        assert self.geometry(sp, g).x.names == ("a\\_1", "b", "c\\*", "new")
+        assert sp.source.series(sp.project.graphs[0].panels[0].traces[1]).x.tolist() == [2, 3]
+
+    def test_changing_a_name_moves_the_points(self, sp):
+        g = sp.plot("S", "who", "v")
+        sp.set_cells("S", 0, 0, [["z"]])
+        assert self.geometry(sp, g).x.names == ("z", "b", "a\\_1", "c\\*")
+        assert sp.source.series(sp.project.graphs[0].panels[0].traces[0]).x[3] == 2
+
+    def test_box_summary(self):
+        sp = Session()
+        sp.new_table("B", {"a": [1.0, 2, 3, 4, 100], "b": [5.0, np.nan, 5, 5, 5]})
+        g = sp.plot("B", None, ["a", "b"], "box")
+        a, b = (sp.source.boxes(t)[0] for t in sp.project.graphs[0].panels[0].traces)
+        assert (a.x, a.low, a.q1, a.median, a.q3, a.high, a.outliers.tolist()) == (0, 1, 2, 3, 4, 4, [100])
+        assert (b.x, b.count, b.low, b.high) == (1, 4, 5, 5)
+        assert self.geometry(sp, g).x.names == ("a", "b")
+        sp.exclude("B", [4])
+        assert sp.source.boxes(sp.project.graphs[0].panels[0].traces[0])[0].outliers.size == 0
+
+    def test_boxes_in_groups(self, sp):
+        sp.new_table("N", {"T": [10.0, 10, 20, 20], "v": [1.0, 3, 5, 7]})
+        sp.plot("S", "who", "v", "box")
+        sp.plot("N", "T", "v", "box")
+        first, second = (sp.source.boxes(g.panels[0].traces[0]) for g in sp.project.graphs)
+        assert [(b.x, b.count) for b in first] == [(0, 2), (1, 1), (2, 1)]
+        assert [(b.x, b.median) for b in second] == [(10, 2), (20, 6)]
+
+    @pytest.mark.parametrize("scale", ["linear", "log"])
+    @pytest.mark.parametrize("style", ["points", "both", "bars", "step", "stems", "box"])
+    def test_every_style_is_drawn(self, sp, style, scale):
+        for x in ("who", None):
+            g = sp.plot("S", x, ["v", "w"], style)
+            sp.axis(g, "left", scale=scale)
+            sp.axis(g, "x", scale=scale)
+            graph = sp.project.by_name("graphs", g)
+            blank = render(Graph("empty"), sp.source, 60)
+            assert render(graph, sp.source, 60) != blank
+
+    @pytest.mark.parametrize("count", [1, 7, 40, 3000])
+    def test_labels_never_run_into_each_other(self, count):
+        sp = Session()
+        sp.new_table("L", {"n": [f"a rather long name {i}" for i in range(count)], "v": np.arange(float(count))})
+        graph = sp.project.by_name("graphs", sp.plot("L", "n", "v", "bars"))
+        figure = Figure(graph, sp.source)
+        g = figure.layout()[0]
+        axes = figure._axes[g.panel.id]
+        at = [float(g.x.fraction(t.value)) * g.plot.width() for t in axes.ticks["x"][0]]
+        block = figure._text(axes.ticks["x"][0][0].label)
+        assert len(at) == min(count, len(at)) > 0
+        assert all(b - a >= (block.height if axes.slanted else block.width) for a, b in zip(at, at[1:]))
+        assert g.plot.height() > 0.4 * graph.height * 72 / 25.4 * 20
+
+    def test_text_cannot_be_y_and_missing_columns_draw_nothing(self, sp):
+        with pytest.raises(PlotessaError, match="contains text"):
+            sp.plot("S", "v", "who")
+        g = sp.plot("S", "who", ["v", "w"], "box")
+        sp.delete_columns("S", ["who"])
+        render(sp.project.by_name("graphs", g), sp.source, 60)

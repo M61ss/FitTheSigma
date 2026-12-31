@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from plotessa import APP_NAME, __version__, i18n
 from plotessa.i18n import tr
+from plotessa.session import Session
 from plotessa.ui import theme
 from plotessa.ui.context import Context
 from plotessa.ui.main_window import MainWindow
@@ -119,6 +120,27 @@ def _load_libraries() -> None:
         importlib.import_module(f"scipy.{name}")
 
 
+def _self_test_analysis(session: Session, folder: Path) -> None:
+    """Every operation once: libraries missing from a package show up here."""
+    import numpy as np
+
+    from plotessa.analysis.matrices import GRID_METHODS, MATRIX_OPERATIONS
+    from plotessa.analysis.operations import OPERATIONS
+
+    t = np.arange(400) / 100
+    y = np.sin(2 * np.pi * 3 * t) + 0.1 * np.random.default_rng(0).normal(size=400)
+    session.new_table("Test", {"t (s)": t, "y": y, "z": np.cos(t) * y, "name": ["a", "b"] * 200})
+    session.column("Test", "y", uncertainty=0.1)
+    for key in OPERATIONS:
+        session.analyze(key, "Test", "t", "y", second="z")
+    for method, _ in GRID_METHODS:
+        matrix = session.to_matrix("Test", "y", "z", "t", method=method)
+    for key in MATRIX_OPERATIONS:
+        session.transform(matrix, key)
+    session.export(session.plot("Test", "name", "y", "box"), folder / "box.pdf")
+    session.export(session.plot_matrix(matrix, contours=5), folder / "matrix.pdf")
+
+
 def _self_test(application: Application) -> None:
     import tempfile
 
@@ -135,6 +157,7 @@ def _self_test(application: Application) -> None:
             for suffix in ("csv", "xlsx"):
                 path = application.ctx.session.export(table, Path(folder) / f"t.{suffix}")
                 application.ctx.session.load(path)
+            _self_test_analysis(application.ctx.session, Path(folder))
             import h5py  # noqa: F401
             import igor2  # noqa: F401
         ok = True

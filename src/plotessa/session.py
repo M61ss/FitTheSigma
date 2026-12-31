@@ -19,9 +19,10 @@ from pathlib import Path
 import numpy as np
 
 from plotessa.analysis import fitting, models, report
-from plotessa.analysis.operations import OPERATIONS, Data, Output
+from plotessa.analysis.matrices import MATRIX_OPERATIONS, gridded, line_profile, mean
+from plotessa.analysis.operations import OPERATIONS, Data, Grid, Output, with_unit
 from plotessa.core import times
-from plotessa.core.checks import out_of_range
+from plotessa.core.checks import damaged, out_of_range
 from plotessa.core.errors import PlotessaError
 from plotessa.core.model import (
     Annotation,
@@ -53,10 +54,11 @@ STYLES = {
     "bars": {"marker": "none", "line": "none", "shape": "bars"},
     "step": {"marker": "none", "line": "solid", "shape": "step"},
     "stems": {"marker": "circle", "line": "none", "shape": "stems"},
+    "box": {"marker": "circle", "line": "none", "shape": "box", "marker_size": 3.0, "marker_open": True},
 }
 CHOICES = {
     "line": ("none", "solid", "dash", "dot", "dashdot"),
-    "shape": ("line", "step", "bars", "stems"),
+    "shape": ("line", "step", "bars", "stems", "box"),
     "marker": ("none", "circle", "square", "triangle", "diamond", "plus", "cross", "star", "dot"),
     "axis": ("left", "right"), "band": ("none", "confidence", "prediction"), "scale": ("linear", "log"),
     "ticks": ("in", "out", "both", "none"), "coords": ("panel", "data"),
@@ -600,13 +602,82 @@ class Session:
             raise PlotessaError("Profiles run along x or y")
         axis, other = (m.x, m.y) if along == "x" else (m.y, m.x)
         data = m.values if along == "x" else m.values.T
-        values = np.nanmean(data, axis=0) if at is None else data[int(np.argmin(np.abs(other - at)))]
+        values = mean(data, axis=0) if at is None else data[int(np.argmin(np.abs(other - at)))]
         label, unit = readers.split_unit(m.x_label if along == "x" else m.y_label)
         z_label, z_unit = readers.split_unit(m.z_label)
         name = self.project.unique_name(f"{m.name} {along}")
         self.project.tables.append(Table(name, [Column(label or along, frozen(axis), unit),
                                                 Column(z_label or "z", frozen(values.copy()), z_unit)]))
         return name
+
+    @staticmethod
+    def _as_grid(m: Matrix) -> Grid:
+        return Grid(m.values, m.x0, m.dx, m.y0, m.dy, m.x_label, m.y_label, m.z_label)
+
+    def _add_grid(self, name: str, grid: Grid) -> str:
+        m = Matrix(self.project.unique_name(name), frozen(grid.values), *map(float, (grid.x0, grid.dx, grid.y0, grid.dy)),
+                   grid.x_label, grid.y_label, grid.z_label)
+        if damaged(m):
+            raise PlotessaError("The result has numbers that are too large")
+        self.project.matrices.append(m)
+        return m.name
+
+    @command("Matrix from columns")
+    def to_matrix(self, table: str, x: str, y: str, z: str, columns: int = 0, rows: int = 0, method: str = "linear",
+                  name: str | None = None) -> str:
+        """Turn points (x, y, z) into a matrix.
+
+        Points already on a regular grid keep it, unless sizes are given. The others are interpolated
+        ("linear", "cubic", "nearest") or averaged in each cell ("mean").
+        """
+        t = self._table(table)
+        chosen = [t.column(c) for c in (x, y, z)]
+        for c in chosen:
+            if c.is_text:
+                raise PlotessaError(f'Column "{c.name}" contains text')
+        keep = t.included()
+        grid = gridded(*(c.values[keep] for c in chosen), int(columns), int(rows), method)
+        grid.x_label, grid.y_label, grid.z_label = (with_unit(c.name, c.measured_in) for c in chosen)
+        return self._add_grid(name or chosen[2].name, grid)
+
+    @command("Matrix operation")
+    def transform(self, matrix: str, operation: str, name: str | None = None, **options) -> str:
+        """Run an operation on a matrix ("smooth", "background", "fft", "formula"...). The result is a new matrix."""
+        m = self.project.by_name("matrices", matrix)
+        op = MATRIX_OPERATIONS.get(operation)
+        if op is None:
+            raise PlotessaError(f"Unknown operation: {operation}")
+        others = {other.name: other.values for other in self.project.matrices}
+        return self._add_grid(name or f"{self.translate(op.label)} {m.name}", op.run(self._as_grid(m), others, **options))
+
+    @command("Extract profile")
+    def line_profile(self, matrix: str, start: Sequence[float], end: Sequence[float], width: float = 1.0,
+                     replace: str | None = None) -> str:
+        """Values of a matrix along the segment from ``start`` to ``end``, as a table.
+
+        ``width`` averages that many cells across the segment. ``replace`` is the table of an earlier
+        profile to use again. The distance is given if x and y have the same unit.
+        """
+        m = self.project.by_name("matrices", matrix)
+        x, y, z = line_profile(self._as_grid(m), tuple(start), tuple(end), width)
+        (x_name, x_unit), (y_name, y_unit), (z_name, z_unit) = map(readers.split_unit, (m.x_label, m.y_label, m.z_label))
+        columns = [(x_name or "x", x_unit, x), (y_name or "y", y_unit, y), (z_name or "z", z_unit, z)]
+        if x_unit == y_unit:
+            columns.insert(0, (self.translate("Distance"), x_unit, np.hypot(x - x[0], y - y[0])))
+        if replace is not None:
+            t = self._table(replace)
+            if len(t.columns) < len(columns):
+                raise PlotessaError(f'Table "{t.name}" does not hold a profile')
+            t.excluded = []
+            t.columns = t.columns[: len(columns)]
+            for c, (_, _, values) in zip(t.columns, columns):
+                c.values, c.formula = frozen(values), ""
+            return t.name
+        t = Table(self.project.unique_name(f"{self.translate('Profile')} {m.name}"))
+        for name, unit, values in columns:
+            t.columns.append(Column(t.unique_column_name(name), frozen(values), unit))
+        self.project.tables.append(t)
+        return t.name
 
     # --- graphs -----------------------------------------------------------------------
 
@@ -617,7 +688,11 @@ class Session:
     @command("Plot")
     def plot(self, table: str, x: str | None, y: str | Sequence[str], style: str = "points", graph: str | None = None,
              panel: int = 0, axis: str = "left") -> str:
-        """Plot columns against ``x`` (None: row number). Adds to ``graph`` if given."""
+        """Plot columns against ``x`` (None: row number). Adds to ``graph`` if given.
+
+        ``x`` may be a column of text: its names stand along the axis. With style "box", ``x`` groups
+        the values, and None gives one box for each column.
+        """
         t = self._table(table)
         if style not in STYLES:
             raise PlotessaError(f"Unknown style: {style}. Use one of {', '.join(STYLES)}.")
@@ -625,8 +700,8 @@ class Session:
         names = [y] if isinstance(y, str) else list(y)
         if not names:
             raise PlotessaError("Choose at least one column to plot")
-        for column in [x_column, *map(t.column, names)]:
-            if column is not None and column.is_text:
+        for column in map(t.column, names):
+            if column.is_text:
                 raise PlotessaError(f'Column "{column.name}" contains text')
         g = self._new_graph(names[0]) if graph is None else self._graph(graph)
         p = self._panel(g, panel)
@@ -634,8 +709,9 @@ class Session:
             look = dict(STYLES[style])
             if style == "points" and t.rows > 2000:
                 look["marker_size"] = 2.5
-            p.traces.append(Trace(table=t.id, x=x_column.id if x_column else "", y=t.column(name).id,
-                                  color=self._next_color(p), axis=axis, **look))
+            alone = style == "box" and x_column is None  # its name is on the axis: no need of a colour or of the legend
+            p.traces.append(Trace(table=t.id, x=x_column.id if x_column else "", y=t.column(name).id, axis=axis,
+                                  color="c1" if alone else self._next_color(p), in_legend=not alone, **look))
         return g.name
 
     def _new_graph(self, name: str) -> Graph:
@@ -695,7 +771,7 @@ class Session:
         Only the drawing changes. Returns the step.
         """
         p = self._panel(self._graph(graph), panel)
-        curves = [t for t in p.traces if t.kind == "xy" and t.visible]
+        curves = [t for t in p.traces if t.kind == "xy" and t.visible and t.shape != "box"]
         if len(curves) < 2:
             raise PlotessaError("Stacking needs at least two curves on the same panel")
         for t in curves:
@@ -1081,12 +1157,19 @@ class Session:
     def analyze(self, operation: str, table: str, x: str | None, y: str, second: str | None = None,
                 name: str | None = None, plot: bool = False, x_min: float | None = None, x_max: float | None = None,
                 **options) -> Output:
-        """Run an operation ("smooth", "fft", "peaks", ...). Columns go to a new table."""
+        """Run an operation ("smooth", "fft", "peaks", ...). Columns go to a new table, images to a new matrix."""
         op = OPERATIONS.get(operation)
         if op is None:
             raise PlotessaError(f"Unknown operation: {operation}")
         out = op.run(self.input_data(table, x, y, second, x_min, x_max), **options)
         source = self._table(table)
+        if out.matrix:
+            for key in ("x_label", "y_label", "z_label"):
+                label, unit = readers.split_unit(getattr(out.matrix, key))
+                setattr(out.matrix, key, with_unit(self.translate(label), unit))
+            out.table = self._add_grid(name or f"{self.translate(op.label)} {y}", out.matrix)
+            if plot:
+                out.graph = self.plot_matrix(out.table)
         if out.columns:
             title = name or f"{self.translate(op.label)} {y}"
             result = Table(self.project.unique_name(title))

@@ -301,7 +301,7 @@ class Axis:
 class Trace:
     """One thing drawn on a panel.
 
-    kind: "xy" (columns of a table), "fit" (curve of a fit), "residuals" (of a fit),
+    kind: "xy" (columns of a table; x may be text), "fit" (curve of a fit), "residuals" (of a fit),
     "function" (a formula in x) or "image" (a matrix).
     """
 
@@ -321,7 +321,7 @@ class Trace:
     color: str = "c1"  # c1..c8 from the palette, "ink", or #rrggbb
     line: str = "none"  # none | solid | dash | dot | dashdot
     line_width: float = 1.2
-    shape: str = "line"  # line | step | bars | stems
+    shape: str = "line"  # line | step | bars | stems | box (without x, one box for the whole column)
     fill: bool = False
     marker: str = "circle"  # none | circle | square | triangle | diamond | plus | cross | star | dot
     marker_size: float = 4.5
