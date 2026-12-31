@@ -1,0 +1,138 @@
+"""Starting the application."""
+
+from __future__ import annotations
+
+import sys
+import time
+import traceback
+from pathlib import Path
+
+from PySide6.QtCore import QLocale, QTimer
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from plotessa import APP_NAME, __version__, i18n
+from plotessa.i18n import tr
+from plotessa.ui import theme
+from plotessa.ui.context import Context
+from plotessa.ui.main_window import MainWindow
+from plotessa.ui.settings import Settings, config_dir
+
+RESOURCES = Path(__file__).parent / "resources"
+
+
+class Application:
+    """Owns the window, and replaces it when the language or the theme changes."""
+
+    def __init__(self, qt: QApplication, settings: Settings | None = None):
+        self.qt = qt
+        self.settings = settings or Settings()
+        self._configure()
+        self.ctx = Context(self.settings)
+        self.window = self._window()
+        qt.styleHints().colorSchemeChanged.connect(lambda _: self.settings["theme"] == "system" and self.rebuild())
+
+    def _configure(self) -> None:
+        i18n.set_language(self.settings["language"] or QLocale.system().name()[:2])
+        theme.apply(self.qt, self.settings["theme"])
+
+    def _window(self) -> MainWindow:
+        window = MainWindow(self.ctx)
+        window.rebuild.connect(self.rebuild)
+        return window
+
+    def rebuild(self) -> None:
+        old = self.window
+        opened = [(e.item_id, old.workspace.groups.index(t)) for t, _, e in old.workspace.editors()]
+        old._store_texts()
+        old.store_layout()
+        old.recovery_timer.stop()
+        previous = self.ctx
+        self._configure()
+        self.ctx = Context(self.settings, previous.session)
+        previous.close()
+        self.window = self._window()
+        for item_id, _ in opened:
+            self.window.open_item(item_id)
+        self.window.show()
+        old.hide()
+        old.deleteLater()
+
+
+def _report(kind, value, trace) -> None:
+    """Keep running after an unexpected error, and leave a trace for a bug report."""
+    text = "".join(traceback.format_exception(kind, value, trace))
+    sys.__stderr__ and sys.__stderr__.write(text)
+    log = config_dir() / "errors.log"
+    try:
+        old = log.read_text("utf-8")[-200_000:] if log.exists() else ""
+        log.write_text(f"{old}\n--- {time.strftime('%Y-%m-%d %H:%M:%S')}  {__version__}\n{text}", "utf-8")
+    except OSError:
+        pass
+    if QApplication.instance() is not None and not _report.open:
+        _report.open = True
+        box = QMessageBox(QMessageBox.Icon.Warning, APP_NAME, tr("Something went wrong inside the app."))
+        box.setInformativeText(tr("Your project is still open: save it with a new name to be safe.\nDetails are in {path}", path=str(log)))
+        box.setDetailedText(text)
+        box.exec()
+        _report.open = False
+
+
+_report.open = False
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv if argv is None else argv
+    if "--version" in argv:
+        print(f"{APP_NAME} {__version__}")
+        return 0
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Plotessa.App")
+    qt = QApplication(argv)
+    qt.setApplicationName(APP_NAME)
+    qt.setApplicationVersion(__version__)
+    qt.setDesktopFileName("plotessa")
+    icon = RESOURCES / "icon.png"
+    if icon.exists():
+        qt.setWindowIcon(QIcon(str(icon)))
+    sys.excepthook = _report
+    application = Application(qt)
+    application.window.show()
+    files = [Path(a) for a in argv[1:] if not a.startswith("-")]
+    if files:
+        QTimer.singleShot(0, lambda: application.window.import_files(files))
+    else:
+        QTimer.singleShot(0, lambda: application.window.offer_recovery())
+    if "--self-test" in argv:  # used to check packaged builds: open an example, draw it, quit
+        QTimer.singleShot(500, lambda: _self_test(application))
+    return qt.exec()
+
+
+def _self_test(application: Application) -> None:
+    import tempfile
+
+    window = application.window
+    ok = False
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            for i in range(4):
+                window.example(i)
+                graph = application.ctx.project.graphs[0].name
+                for suffix in ("pdf", "svg", "png"):
+                    application.ctx.session.export(graph, Path(folder) / f"{i}.{suffix}")
+            table = application.ctx.project.tables[0].name
+            for suffix in ("csv", "xlsx"):
+                path = application.ctx.session.export(table, Path(folder) / f"t.{suffix}")
+                application.ctx.session.load(path)
+            import h5py  # noqa: F401
+            import igor2  # noqa: F401
+        ok = True
+    finally:
+        application.ctx.project.dirty = False
+        QApplication.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,672 @@
+"""The window driven the way a person does: keys, mouse, menus and dialogs."""
+
+import json
+import math
+import time
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
+
+from plotessa import i18n
+from plotessa.app import Application
+from plotessa.ui import dialogs, recovery
+from plotessa.ui.settings import Settings
+
+Key, Mod, Left = Qt.Key, Qt.KeyboardModifier, Qt.MouseButton.LeftButton
+
+
+@pytest.fixture
+def application(app, monkeypatch):
+    def unexpected(self, *_):
+        raise AssertionError(f"Unexpected dialog: {self.windowTitle()}")
+
+    monkeypatch.setattr(QDialog, "exec", unexpected)
+    monkeypatch.setattr(QMessageBox, "exec", unexpected)
+    settings = Settings()
+    settings["language"], settings["theme"] = "en", "light"
+    application = Application(app, settings)
+    application.window.resize(1300, 850)
+    application.window.show()
+    yield application
+    application.ctx.project.dirty = False
+    application.window.close()
+    application.window.deleteLater()
+    application.ctx.close()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)  # only a running event loop does this by itself
+    app.processEvents()
+    i18n.set_language("en")
+
+
+@pytest.fixture
+def window(application):
+    return application.window
+
+
+@pytest.fixture
+def messages(window):
+    seen = []
+    window.ctx.message.connect(lambda text, level: seen.append((level, text)))
+    return seen
+
+
+def settle(window):
+    window.ctx.flush()
+    QApplication.processEvents()
+
+
+def table_editor(window, **columns):
+    name = window.session.new_table("Data", columns)
+    window.open_item(window.ctx.project.by_name("tables", name).id)
+    settle(window)
+    return window.workspace.editor(window.ctx.item_id)
+
+
+def line_graph(window, n=11):
+    """A graph of y = 2x + 1 next to its table; returns the figure view."""
+    x = np.arange(float(n))
+    window.session.new_table("Data", {"x": x, "y": 2 * x + 1})
+    window.session.plot("Data", "x", "y")
+    window.open_first()
+    settle(window)
+    view = window.workspace.editor(window.ctx.item_id).view
+    view.grab()  # paints, so the geometry is known
+    return view
+
+
+def at(view, x, y):
+    """Widget position of a data point."""
+    px, py = view.geometry_list[0].to_unit(np.array([x]), np.array([y]))
+    return view._to_widget(float(px[0]), float(py[0])).toPoint()
+
+
+def drag(view, start, end, modifier=Mod.NoModifier):
+    QTest.mousePress(view, Left, modifier, start)
+    for f in (0.3, 0.6, 1.0):
+        QTest.mouseMove(view, start + QPoint(int((end - start).x() * f), int((end - start).y() * f)))
+    QTest.mouseRelease(view, Left, modifier, end)
+
+
+def x_limits(view):
+    axis = view.geometry_list[0].x
+    return float(axis.value(0.0)), float(axis.value(1.0))
+
+
+# tables
+
+
+def test_typing_in_a_new_table(window):
+    window.new_table()
+    settle(window)
+    editor = window.workspace.editor(window.ctx.item_id)
+    grid = editor.grid
+    grid.setFocus()
+    grid.setCurrentIndex(editor.model.index(0, 0))
+    for text in ("1,5", "2.5"):
+        QTest.keyClicks(grid, text[0])
+        line = grid.findChildren(dialogs.QLineEdit)[-1]
+        QTest.keyClicks(line, text[1:])
+        QTest.keyClick(line, Key.Key_Return)
+        settle(window)
+    assert list(editor.table.columns[0].values[:2]) == [1.5, 2.5]
+    assert grid.currentIndex().row() == 2, "Enter goes to the cell below"
+
+
+def test_paste_copy_clear_and_undo(window):
+    editor = table_editor(window)
+    QApplication.clipboard().setText("1\t10\n2\t20\n3\t30\n")
+    editor.grid.setCurrentIndex(editor.model.index(0, 0))
+    QTest.keyClick(editor.grid, Key.Key_V, Mod.ControlModifier)
+    settle(window)
+    assert editor.table.rows == 3 and list(editor.table.columns[1].values) == [10, 20, 30]
+    editor.select_column(1)
+    QTest.keyClick(editor.grid, Key.Key_C, Mod.ControlModifier)
+    assert QApplication.clipboard().text() == "10\n20\n30"
+    assert "mean 20" in editor.summary.text()
+    QTest.keyClick(editor.grid, Key.Key_Delete)
+    settle(window)
+    assert np.isnan(editor.table.columns[1].values).all()
+    window.undo()
+    settle(window)
+    assert list(editor.table.columns[1].values) == [10, 20, 30]
+
+
+def test_calculated_columns_are_read_only(window):
+    editor = table_editor(window, a=[1, 2, 3])
+    window.session.add_column("Data", "b", formula="a^2")
+    settle(window)
+    assert not editor.model.flags(editor.model.index(0, 1)) & Qt.ItemFlag.ItemIsEditable
+    assert editor.model.data(editor.model.index(2, 1)) == "9"
+
+
+def test_plot_button_uses_the_selection(window):
+    editor = table_editor(window, x=[1, 2, 3], y=[4, 5, 6], z=[7, 8, 9])
+    editor.select_column(2)
+    editor.plot()
+    settle(window)
+    graph = window.ctx.item
+    assert [t.y for t in graph.panels[0].traces] == [editor.table.columns[2].id]
+    assert graph.panels[0].traces[0].x == editor.table.columns[0].id
+    assert window.workspace.count() == 2
+
+
+def test_menus_of_a_table(window, monkeypatch):
+    editor = table_editor(window, x=[3, 1, 2], y=[4, 5, 6])
+    shown = []
+    monkeypatch.setattr("plotessa.ui.table_editor.popup", lambda menu, _: shown.append(menu))
+    header = editor.grid.horizontalHeader()
+    editor._column_menu(QPoint(header.sectionViewportPosition(0) + 5, 5))
+    next(a for a in shown[-1].actions() if a.text() == "Sort ascending").trigger()
+    assert list(editor.table.columns[1].values) == [5, 6, 4]
+    editor.grid.selectRow(1)
+    editor._cell_menu(QPoint(5, 5))
+    next(a for a in shown[-1].actions() if a.text() == "Exclude from fits").trigger()
+    assert window.ctx.project.tables[0].excluded == [1]
+
+
+def test_column_properties(window):
+    editor = table_editor(window, x=[1.0, 2.0], y=[3.0, 4.0])
+    editor.select_column(1)
+    settle(window)
+    page = next(p for p in window.properties.pages.values() if p.isVisibleTo(window.properties))
+    page.kind.set_value("percent")
+    page._kind_chosen("percent")
+    page.amount.setText("10")
+    page.amount.editingFinished.emit()
+    settle(window)
+    table = window.ctx.project.tables[0]
+    assert np.allclose(table.sigma(table.columns[1]), [0.3, 0.4])
+
+
+# graphs
+
+
+def test_drag_pans_and_double_click_restores(window):
+    view = line_graph(window)
+    before = x_limits(view)
+    drag(view, at(view, 5, 5), at(view, 7, 5))
+    view.grab()
+    after = x_limits(view)
+    assert after[0] == pytest.approx(before[0] - 2, abs=0.1) and after[1] == pytest.approx(before[1] - 2, abs=0.1)
+    QTest.mouseDClick(view, Left, Mod.NoModifier, at(view, 4, 15))
+    view.grab()
+    assert x_limits(view) == pytest.approx(before)
+
+
+def test_shift_drag_zooms(window):
+    view = line_graph(window)
+    drag(view, at(view, 2, 5), at(view, 6, 15), Mod.ShiftModifier)
+    view.grab()
+    assert x_limits(view) == pytest.approx((2, 6), abs=0.1)
+
+
+def test_wheel_zooms_around_the_pointer(window):
+    view = line_graph(window)
+    before = x_limits(view)
+    where = QPointF(at(view, 5, 11))
+    view.wheelEvent(QWheelEvent(where, view.mapToGlobal(where), QPoint(), QPoint(0, 120), Qt.MouseButton.NoButton,
+                                Mod.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+    view.grab()
+    after = x_limits(view)
+    assert after[1] - after[0] == pytest.approx(0.85 * (before[1] - before[0]), rel=1e-3)
+    assert (after[0] + after[1]) / 2 == pytest.approx(5, abs=0.2)
+
+
+def test_range_tool_limits_the_fit(window):
+    view = line_graph(window)
+    window.workspace.editor(window.ctx.item_id).set_mode("range")
+    drag(view, at(view, 2, 5), at(view, 6, 5))
+    low, high = window.ctx.x_range
+    assert (low, high) == pytest.approx((2, 6), abs=0.1)
+    window.fit_panel.fit()
+    assert window.ctx.project.fits[0].stats["points"] in (3, 4, 5)
+    QTest.mouseClick(view, Left, Mod.NoModifier, at(view, 4, 15))
+    assert window.ctx.x_range == (None, None)
+
+
+def test_exclude_tool(window):
+    view = line_graph(window)
+    window.workspace.editor(window.ctx.item_id).set_mode("exclude")
+    QTest.mouseClick(view, Left, Mod.NoModifier, at(view, 3, 7))
+    assert window.ctx.project.tables[0].excluded == [3]
+    settle(window)
+    view.grab()
+    QTest.mouseClick(view, Left, Mod.NoModifier, at(view, 3, 7))
+    assert window.ctx.project.tables[0].excluded == []
+
+
+def test_hover_reads_the_nearest_point(window):
+    view = line_graph(window)
+    texts = []
+    view.hovered.connect(texts.append)
+    QTest.mouseMove(view, at(view, 4, 9))
+    assert texts[-1] == "y, row 5:  x = 4   y = 9"
+
+
+def test_legend_and_annotation_can_be_dragged(window):
+    view = line_graph(window)
+    window.session.panel(window.ctx.item.name, 0, legend="top-left")
+    window.session.annotate(window.ctx.item.name, "Here", 0.5, 0.3)
+    settle(window)
+    view.grab()
+    g = view.geometry_list[0]
+    start = view._to_widget(g.legend.center().x(), g.legend.center().y()).toPoint()
+    drag(view, start, start + QPoint(60, 50))
+    assert window.ctx.item.panels[0].legend == "custom"
+    settle(window)
+    view.grab()
+    g = view.geometry_list[0]
+    box = next(iter(g.annotations.values())).center()
+    start = view._to_widget(box.x(), box.y()).toPoint()
+    drag(view, start, start + QPoint(-80, 0))
+    note = window.ctx.item.panels[0].annotations[0]
+    assert note.x < 0.45 and note.y == pytest.approx(0.3)
+    window.undo()
+    assert window.ctx.item.panels[0].annotations[0].x == 0.5
+
+
+def test_graph_properties_change_the_figure(window):
+    line_graph(window)
+    page = window.properties.graph_page
+    page.line.set_value("dash")
+    page.line.chosen.emit("dash")
+    settle(window)
+    assert window.ctx.item.panels[0].traces[0].line == "dash"
+
+
+# fits
+
+
+def test_fit_from_the_panel(window):
+    line_graph(window)
+    panel = window.fit_panel
+    panel.model.set_value("linear" if panel.model.findData("linear") >= 0 else "line")
+    panel._model_changed()
+    panel.residuals.setChecked(True)
+    QTest.mouseClick(panel.run, Left)
+    settle(window)
+    fit = window.ctx.project.fits[0]
+    assert fit.values() == pytest.approx([2, 1])
+    assert len(window.ctx.item.panels) == 2
+    assert "m" in panel.outcome.text() and panel.result.isVisibleTo(panel)
+
+
+def test_every_function_can_be_chosen(window):
+    line_graph(window)
+    panel = window.fit_panel
+    keys = [panel.model.itemData(i) for i in range(panel.model.count())]
+    assert {"poly", "multi_peak", "custom", "line", "gauss"} <= set(keys)
+    for key in keys:
+        panel.model.set_value(key)
+        panel._model_changed()
+        if key == "custom":
+            panel.expression.set_text("a +")
+            panel._model_changed()
+            assert not panel.run.isEnabled()
+            panel.expression.set_text("a*x + b")
+            panel._model_changed()
+        assert panel.run.isEnabled(), key
+        assert panel.rows, key
+
+
+def test_guess_previews_the_curve(window):
+    line_graph(window)
+    panel = window.fit_panel
+    panel.model.set_value("line")
+    panel._model_changed()
+    panel.guess()
+    assert window.ctx.preview(np.array([3.0]))[0] == pytest.approx(7, abs=0.01)
+    panel.clear_start()
+    assert window.ctx.preview is None
+
+
+def test_repeating_a_fit_replaces_it_unless_kept(window):
+    line_graph(window)
+    panel = window.fit_panel
+    panel.fit()
+    panel.fit()
+    assert len(window.ctx.project.fits) == 1
+    panel.new_fit.setChecked(True)
+    panel.fit()
+    assert len(window.ctx.project.fits) == 2
+
+
+def test_fitting_a_table_makes_the_graph(window):
+    table_editor(window, x=[1, 2, 3, 4], y=[2, 4, 6, 8])
+    window.fit_panel.fit()
+    settle(window)
+    assert len(window.ctx.project.graphs) == 1
+    assert [t.kind for t in window.ctx.project.graphs[0].panels[0].traces] == ["xy", "fit"]
+
+
+def test_fit_results_go_to_notes_graph_and_clipboard(window):
+    line_graph(window)
+    panel = window.fit_panel
+    panel.fit()
+    panel.to_notes()
+    assert "m = " in window.ctx.project.notes[0].text
+    panel.annotate()
+    panel.annotate()
+    graph = window.ctx.project.graphs[0]
+    assert len(graph.panels[0].annotations) == 1, "the second time it is updated"
+    panel.copy()
+    assert "m = " in QApplication.clipboard().text()
+
+
+def test_problems_are_messages(window, messages):
+    table_editor(window, x=[1, 2], y=[1, 2])
+    window.fit_panel.model.set_value("gauss")
+    window.fit_panel._model_changed()
+    window.fit_panel.fit()
+    assert messages and messages[-1][0] == "error"
+    assert window.ctx.project.graphs == [], "a failed command leaves nothing behind"
+
+
+# analysis
+
+
+def test_every_operation_has_a_working_form(window):
+    from plotessa.analysis.operations import OPERATIONS
+
+    x = np.arange(0, 10, 0.05)
+    window.session.new_table("Data", {"x": x, "y": 2 + np.sin(3 * x), "z": 2.1 + np.sin(3 * x + 0.5), "s": np.full(len(x), 0.1)})
+    window.session.column("Data", "y", uncertainty="s")
+    window.open_first()
+    settle(window)
+    panel = window.analysis
+    problems = []
+    window.ctx.message.connect(lambda text, level: level == "error" and problems.append((panel.operation.currentData(), text)))
+    for key in OPERATIONS:
+        window.open_item(window.ctx.project.tables[0].id)
+        settle(window)
+        panel.choose(key)
+        panel.picker.table.set_value(window.ctx.project.tables[0].id)
+        panel.picker._table_chosen()
+        if key == "crossings":
+            panel.fields["level"].set_value(2.0)
+        panel.calculate()
+    assert problems == []
+    assert len(window.ctx.project.tables) > 8
+
+
+# console and scripts
+
+
+def test_console_runs_commands_and_keeps_history(window):
+    console = window.console
+    console.line.setText("a = 2")
+    QTest.keyClick(console.line, Key.Key_Return)
+    for line in ("for i in range(2):", "    print(a + i)", ""):
+        console.submit(line)
+    assert "2\n3\n" in console.log.toPlainText()
+    QTest.keyClick(console.line, Key.Key_Up)
+    assert console.line.text() == "a = 2"
+    console.submit("sp.table('missing')")
+    assert 'There is no table called "missing"' in console.log.toPlainText()
+    console.submit("1/0")
+    assert "ZeroDivisionError" in console.log.toPlainText()
+
+
+def test_console_completes_names(window):
+    line = window.console.line
+    line.setText("sp.new_ta")
+    line.setCursorPosition(9)
+    line._complete()
+    assert line.text() == "sp.new_table"
+
+
+def test_a_script_can_be_stopped(window):
+    from PySide6.QtCore import QTimer
+
+    QTimer.singleShot(200, window.console.runner.stop)
+    started = time.monotonic()
+    assert not window.console.runner.run_script("Endless", "while True:\n    pass\n")
+    assert time.monotonic() - started < 5
+    assert "Stopped" in window.console.log.toPlainText()
+
+
+def test_script_errors_name_the_line(window):
+    window.console.runner.run_script("Test", "a = 1\nsp.table('no')\n")
+    assert "Line 2: There is no table" in window.console.log.toPlainText()
+
+
+def test_script_from_history_repeats_the_work(window):
+    line_graph(window)
+    window.fit_panel.fit()
+    window.script_from_history()
+    code = window.ctx.project.scripts[0].code
+    before = list(window.ctx.project.fits[0].values())
+    window.ctx.project.dirty = False
+    window.new_project()
+    assert window.console.runner.run_script("Again", code), window.console.log.toPlainText()
+    assert list(window.ctx.project.fits[0].values()) == before
+
+
+# files
+
+
+def test_save_open_and_failed_open(window, tmp_path, monkeypatch, messages):
+    line_graph(window)
+    path = tmp_path / "work.plotessa"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(path), ""))
+    assert window.save()
+    assert not window.ctx.project.dirty and window.ctx.settings["recent"][0] == str(path)
+    broken = tmp_path / "broken.plotessa"
+    broken.write_bytes(b"nothing")
+    assert not window.load_project(broken)
+    assert messages[-1][0] == "error"
+    settle(window)
+    assert window.workspace.count() == 2, "the open project stays as it was"
+    window.new_project()
+    assert window.workspace.count() == 0
+    assert window.load_project(path)
+    assert window.workspace.count() == 2
+
+
+@pytest.mark.parametrize("answer, closes", [("Cancel", False), ("Do not save", True)])
+def test_closing_asks_about_unsaved_work(window, monkeypatch, answer, closes):
+    line_graph(window)
+    clicked = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: clicked.append(next(b for b in box.buttons() if b.text() == answer)))
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda box: clicked[-1])
+    assert window.close() is closes
+    assert clicked
+
+
+def test_importing_and_dropping_files(window, tmp_path, messages):
+    path = tmp_path / "run.csv"
+    path.write_text("t (s);V (V)\n0;1,5\n1;2,5\n")
+    window.import_files([path])
+    table = window.ctx.item
+    assert [c.label for c in table.columns] == ["t (s)", "V (V)"]
+    assert messages[-1] == ("info", "Imported: run")
+    window.import_files([tmp_path / "missing.csv"])
+    assert messages[-1][0] == "error"
+
+
+def test_recovery_after_a_crash(window, tmp_path):
+    line_graph(window)
+    recovery.write(window.ctx.project)
+    own = next(recovery.folder().glob("*.plotessa"))
+    assert recovery.abandoned() == [], "the running copy is not offered"
+    crashed = own.with_name("999999999.plotessa")
+    own.rename(crashed)
+    crashed.with_suffix(".json").write_text(json.dumps({"path": str(tmp_path / "lost.plotessa"), "time": 1.0}))
+    (copy, original, when), = recovery.abandoned()
+    window.ctx.project.dirty = False
+    window.new_project()
+    window.recover(copy, original)
+    assert window.ctx.project.graphs and window.ctx.project.dirty
+    assert window.ctx.project.path == tmp_path / "lost.plotessa"
+    assert not crashed.exists()
+
+
+# dialogs
+
+
+def test_formula_dialog(window):
+    table_editor(window, L=[1.0, 2.0])
+    d = dialogs.FormulaDialog(window.ctx, "Data", window)
+    d.name.setText("T")
+    d.formula.setText("2*L +")
+    assert not d.ok.isEnabled()
+    d.formula.setText("2*L")
+    assert d.ok.isEnabled() and "2" in d.preview.text()
+    d.accept()
+    assert list(window.ctx.project.tables[0].column("T").values) == [2, 4]
+
+
+def test_plot_dialog(window):
+    table_editor(window, x=[1, 2], y=[3, 4], z=[5, 6])
+    d = dialogs.PlotDialog(window.ctx, window)
+    assert d.chosen() == ["y"]
+    d.y.item(1).setCheckState(Qt.CheckState.Checked)
+    d.style_.set_value("both")
+    d.accept()
+    assert len(window.ctx.project.graphs[0].panels[0].traces) == 2
+
+
+def test_fit_many_dialog(window):
+    table_editor(window, x=[1, 2, 3, 4], a=[2, 4, 6, 8.1], b=[3, 5, 7, 9.1], c=[1, 1, 1, 1])
+    window.fit_panel.model.set_value("line")
+    window.fit_panel._model_changed()
+    d = dialogs.FitManyDialog(window.ctx, window.fit_panel, window)
+    assert dialogs._checked(d.y) == ["a", "b", "c"]
+    d.y.item(2).setCheckState(Qt.CheckState.Unchecked)
+    d.shared.item(0).setCheckState(Qt.CheckState.Checked)
+    d.accept()
+    settle(window)
+    project = window.ctx.project
+    assert len(project.fits) == 2 and project.fits[0].parameters[0].value == project.fits[1].parameters[0].value
+    assert len(project.tables) == 2 and len(project.graphs) == 1
+    window.undo()
+    assert len(project.fits) == 0 and len(project.graphs) == 0
+
+
+def test_import_text_dialog(window, tmp_path):
+    path = tmp_path / "odd.txt"
+    path.write_text("Run 12\na b\n1 2\n3 4\n")
+    d = dialogs.ImportTextDialog(window.ctx, path, window)
+    assert d.table.rowCount() == 2
+    d.header.set_value(None)
+    d._update()
+    d.accept()
+    assert window.ctx.project.tables[0].rows == 2
+
+
+def test_export_dialog(window, tmp_path):
+    line_graph(window)
+    d = dialogs.ExportDialog(window.ctx, window.ctx.item, window)
+    for kind, start in (("pdf", b"%PDF"), ("png", b"\x89PNG"), ("svg", b"<?xml")):
+        d.kind.set_value(kind)
+        assert d.save(tmp_path / "figure")
+        assert (tmp_path / f"figure.{kind}").read_bytes().startswith(start)
+
+
+def test_uncertainty_calculator(window):
+    d = dialogs.UncertaintyDialog(window.ctx, window)
+    assert d.result.text().startswith("9.80")
+    d.formula.setText("a*b")
+    assert "Missing value" in d.detail.text()
+    for row, (value, sigma) in enumerate((("2", "1%"), ("3", "0"))):
+        d.table.item(row, 1).setText(value)
+        d.table.item(row, 2).setText(sigma)
+    assert d.result.text() == "6.000 ± 0.060"
+
+
+def test_command_palette_finds_and_runs(window, monkeypatch):
+    shown = []
+    monkeypatch.setattr(dialogs.CommandPalette, "exec", lambda self: shown.append(self))
+    monkeypatch.setattr(dialogs.CommandPalette, "show", lambda self: shown.append(self))
+    window.search()
+    palette = shown[0]
+    QTest.keyClicks(palette.search, "new table")
+    QTest.keyClick(palette.search, Key.Key_Return)
+    assert len(window.ctx.project.tables) == 1
+
+
+# window
+
+
+def test_shortcuts_are_unique(window):
+    from PySide6.QtGui import QAction
+
+    keys = [a.shortcut().toString() for a in window.findChildren(QAction) if not a.shortcut().isEmpty()]
+    assert sorted(keys) == sorted(set(keys))
+
+
+def test_language_and_theme_change_keeps_the_work(application):
+    window = application.window
+    line_graph(window)
+    application.settings["language"], application.settings["theme"] = "it", "dark"
+    application.rebuild()
+    new = application.window
+    assert new is not window and new.workspace.count() == 2
+    assert new.menuBar().actions()[1].text() == "&Modifica"
+    new.fit_panel.fit()
+    assert application.ctx.project.fits
+
+
+@pytest.mark.parametrize("index", range(4))
+def test_examples_open(window, index):
+    window.example(index)
+    settle(window)
+    assert not window.ctx.project.dirty and window.workspace.count() == 2
+    assert not window.grab().isNull()
+
+
+def test_browser_renames_and_deletes(window):
+    line_graph(window)
+    browser = window.browser
+    node = next(n for n in browser._nodes() if n.data(0, Qt.ItemDataRole.UserRole) == window.ctx.project.graphs[0].id)
+    node.setText(0, "Velocity")
+    settle(window)
+    assert window.ctx.project.graphs[0].name == "Velocity"
+    browser.delete(window.ctx.project.graphs[0])
+    settle(window)
+    assert window.workspace.count() == 1
+    window.undo()
+    assert window.ctx.project.graphs[0].name == "Velocity"
+
+
+def test_notes_are_stored(window):
+    window.new_note()
+    settle(window)
+    editor = window.workspace.editor(window.ctx.item_id)
+    editor.edit.insertPlainText("Observed drift")
+    window._store_texts()
+    assert window.ctx.project.notes[0].text == "Observed drift"
+
+
+def test_matrix_editor_and_profile(window):
+    z = np.arange(12.0).reshape(3, 4)
+    name = window.session.new_matrix("M", z)
+    window.open_item(window.ctx.project.by_name("matrices", name).id)
+    settle(window)
+    window.workspace.editor(window.ctx.item_id).plot()
+    settle(window)
+    assert window.ctx.project.graphs and math.isfinite(z.sum())
+
+
+def test_stacking_and_simulated_errors_from_the_window(window, monkeypatch):
+    x = np.linspace(0, 10, 40)
+    window.session.new_table("S", {"x": x, "a": np.exp(-x / 3), "b": np.exp(-x / 2)})
+    name = window.session.plot("S", "x", ["a", "b"], "line")
+    window.open_item(window.ctx.project.by_name("graphs", name).id)
+    window.ctx.flush()
+    monkeypatch.setattr(dialogs.Dialog, "exec", lambda self: True)
+    window.stack_curves()
+    window.ctx.flush()
+    traces = window.ctx.project.graphs[0].panels[0].traces
+    assert traces[1].offset > 0
+    window.properties.graph_page.offset.committed.emit(3.0)
+    assert traces[0].offset == 3
+    window.fit_panel.model.set_value("exp")
+    window.fit_panel._model_changed()
+    window.fit_panel.simulate.setChecked(True)
+    window.fit_panel.fit()
+    assert window.ctx.project.fits[0].stats["simulated"] == 500
+    assert "68%" in window.fit_panel.outcome.text()

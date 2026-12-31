@@ -1,0 +1,43 @@
+name: Something does not work
+description: Report a bug.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected, what happened instead.
+      placeholder: |
+        1. Import the attached file
+        2. Press Fit with the function "Gaussian"
+        3. I expected a curve, but …
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files and pictures
+      description: >-
+        Drag a small data file or project (as .zip) and a screenshot here. Remove private data first: issues are public.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in Help > About.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Windows, macOS, Linux]
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Error log
+      description: >-
+        If the app showed an error, paste the end of errors.log. The message says where it is.
+      render: text

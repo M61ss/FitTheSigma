@@ -1,0 +1,260 @@
+# User guide
+
+Plotessa takes you from measurements to a finished figure: import data, plot them, fit a function,
+export. This page follows that path, then covers analysis, scripts and every shortcut.
+
+- [Quick start](#quick-start)
+- [Tables](#tables)
+- [Uncertainties](#uncertainties)
+- [Graphs](#graphs)
+- [Fits](#fits)
+- [Analysis](#analysis)
+- [Images and matrices](#images-and-matrices)
+- [Exporting](#exporting)
+- [Projects and safety](#projects-and-safety)
+- [Scripts](#scripts)
+- [Shortcuts](#shortcuts)
+
+## Quick start
+
+1. Drop a data file on the window, or press Ctrl+I. Or make a table with Ctrl+T and paste cells from a spreadsheet.
+2. Select the columns to plot and press **Plot**. The first selected column is x.
+3. Open the **Fit** panel (Ctrl+F), choose a function and press **Fit**.
+4. Press Ctrl+E to export the figure.
+
+**Help > Examples** opens four small projects with simulated data. Ctrl+K finds any command by name.
+
+## Tables
+
+Files that can be imported:
+
+| Kind | Extensions |
+| --- | --- |
+| Text | `.csv` `.txt` `.dat` `.tsv` `.asc` `.prn` |
+| Excel | `.xlsx` `.xlsm` |
+| Igor Pro | `.ibw` `.pxp` `.itx` |
+| HDF5 | `.h5` `.hdf5` `.nxs` |
+| MATLAB | `.mat` |
+| NumPy | `.npy` `.npz` |
+| Images | `.png` `.jpg` `.tif` `.bmp` |
+
+Separator, decimal comma, header and units are detected. If a file is read wrongly, use
+**File > Import text with options**. A header such as `V (mV)` or `V [mV]` gives the name `V` and the unit `mV`.
+
+Numbers can be typed with a point or a comma. The heading of each column shows its uncertainty or its formula.
+Right-click a heading or a row to sort, insert, delete, or exclude points from fits. Excluded points stay in the
+table and appear hollow in graphs.
+
+### Calculated columns
+
+Press **Formula** and write an expression with the names of the columns:
+
+```text
+4*pi^2*L/T^2
+ln([V 300 K] / 2)
+where(t > 5, V, 0)
+```
+
+- `^` is the power. Names with spaces or symbols go in square brackets.
+- `log` is refused because it is ambiguous: write `ln` or `log10`.
+- Constants: `pi`, `e`, `g_earth`, `c_light`, `h_planck`, `hbar`, `e_charge`, `k_boltz`, `N_avog`, `R_gas`, `G_newton`,
+  `eps0`, `mu0`, `m_elec`, `m_prot`, `sigma_sb` (SI units).
+- Functions of the whole column: `mean`, `std`, `sum`, `min`, `max`, `median`, `cumsum`, `diff`, `gradient`.
+
+The column updates when its data change.
+
+### Dates and times
+
+Dates (`31/12/2026 14:05`, `2026-12-31T14:05:00`) and times (`1:30:00`) are recognised in files and when you type them in
+an empty column. If 03/04 can be read in two ways, look at the first dates after importing. **Properties > Show as**
+changes how a column is shown, and also reads a column of text.
+
+Underneath they are seconds, so formulas work: `t - min(t)` is the time from the start. In fits on dates, x is counted
+in seconds from the first date of the column, which is written under the result.
+
+## Uncertainties
+
+Select a column and open **Properties > Uncertainty**. It can be the same for all values, a percentage, taken from
+another column, or, for calculated columns, propagated from the columns used. Error bars and fits use it
+automatically.
+
+Propagation is linear and assumes independent quantities. The **uncertainty calculator** (Ctrl+U) does it for a
+single formula and shows how much each quantity weighs on the result.
+
+## Graphs
+
+| To do this | Do this |
+| --- | --- |
+| Move the view | Drag. Drag along an axis to move only that axis |
+| Zoom | Wheel, or Shift+drag over an area. Wheel over an axis zooms that axis |
+| Show everything again | Double-click, or Ctrl+0 |
+| Choose the x range for fits | Range tool, then drag. Its edges can be moved |
+| Leave a point out of fits | Exclude tool, then click the point. Click again to include it |
+| Change an axis, a trace or the figure | Double-click it |
+| Move legend or text | Drag it |
+| Compare many curves | **Graph > Stack curves…** draws each one above the one before |
+
+**Properties** holds the rest: colours, markers, lines, logarithmic scales, second vertical axis, grids of panels,
+figure size in millimetres. The figure on screen is the figure you export, at the same proportions.
+
+In labels, legends and text: `x^2` raises, `V_{max}` lowers, `*text*` is italic, `\alpha` writes α.
+
+## Fits
+
+Choose data and function in the **Fit** panel and press **Fit**. Starting values are estimated from the data. To set
+them yourself, press **Guess**: the dashed curve on the graph shows what they give, and you can edit them, hold them
+fixed, or set limits.
+
+**Your formula** accepts any formula in x: every other name becomes a parameter. `A*exp(-x/tau) + C` has A, tau and C.
+
+How the numbers are obtained:
+
+- With uncertainties, χ² is minimised with weights 1/σ². Uncertainties on x are included through the slope of the
+  function (effective variance). Errors of the parameters come from the uncertainties you gave and are not rescaled.
+- Without uncertainties all points weigh the same, and the errors come from the scatter of the points.
+- **Errors by simulation** fits 500 simulated data sets and looks at how much the parameters move. It is slower, but
+  right also when the errors are not symmetric: compare the 68% interval with the value ± error.
+- The p-value is the probability of a χ² at least this large if the function is right and the uncertainties are
+  correct. The sentence under the result says it in words.
+- **Confidence band**: where the curve is. **Prediction band**: where new points would fall. The default level is 68.27%.
+
+If data change after a fit, the panel says so.
+
+### Several curves at once
+
+**Analysis > Fit several curves** (Ctrl+M) applies the function chosen in the Fit panel to several columns. Tick the
+parameters that must be the same for all the curves, such as a common time constant: the curves are then fitted
+together. The results also go in a table, one row for each curve. If the names of the columns contain a number
+(`V 300 K`, `V 350 K`), it gets a column of its own, ready to plot the parameters against it.
+
+## Analysis
+
+The **Analysis** menu and panel work on the chosen columns and range. Results go in a new table and, if wanted, in a graph.
+
+| Group | Operations |
+| --- | --- |
+| Signal | smooth, low-pass, high-pass and band filters, Fourier transform, correlation |
+| Calculus | derivative, integral |
+| Reshape | interpolate, average in groups, normalize, remove baseline |
+| Peaks and distributions | find peaks, histogram, level crossings |
+| Statistics | describe, weighted mean, linear correlation, t-tests, compare two columns, normality |
+
+## Images and matrices
+
+Images and two-dimensional data become matrices with their own x and y scales. They can be drawn as an image, with
+contour lines, on a linear or logarithmic colour scale. **Extract profile** gives one line, or the average of all, as a table.
+
+## Exporting
+
+| Format | Use it for |
+| --- | --- |
+| PDF, SVG | LaTeX, print, editing. Text stays text, lines stay sharp |
+| PNG, TIFF, JPEG | Word, slides, journals that want pictures; 150 to 1200 dpi |
+
+The size is the one in **Properties > Figure**: 85 mm fits one column of most journals. Tables export as CSV, Excel or
+tab-separated text, with point or comma. **Copy as picture** (Ctrl+Shift+C) puts the figure on the clipboard.
+
+## Projects and safety
+
+A `.plotessa` project keeps tables, graphs, fits, notes and scripts in one file. It is a ZIP archive with JSON and
+NumPy arrays, readable without this app. Undo goes back 100 steps.
+
+Unsaved work is copied every minute. After a crash the app offers the copy at the next start.
+
+Opening a project never runs its scripts: a script runs only when you press **Run**. Before running a script written by
+someone else, read it: like any Python program it can touch your files.
+
+## Scripts
+
+Everything the window does is a command of the object `sp`. The console (Ctrl+3) shows each command as you work, and
+**Scripts > Script from the history** turns the session into a script. `np` is NumPy and `scipy` is SciPy.
+
+```python
+sp.new_table("Run", {"t (s)": np.arange(0, 10, 0.5), "V (V)": 5 * np.exp(-np.arange(0, 10, 0.5) / 3) + 0.2})
+sp.column("Run", "V", uncertainty=0.05)
+graph = sp.plot("Run", "t", "V")
+fit = sp.fit("Run", "t", "V", "exp_offset", graph=graph, residuals=True)
+print(fit["tau"], fit.errors["tau"])
+```
+
+The same operation on every file of a folder:
+
+```text
+from pathlib import Path
+
+for path in sorted(Path("C:/data").glob("*.csv")):
+    for name in sp.load(path):
+        x, y = sp.table(name).columns[:2]
+        fit = sp.fit(name, x, y, "gauss")
+        print(name, fit["mu"], fit.errors["mu"])
+```
+
+A table read and changed by hand:
+
+```python
+t = sp.table("Run")
+print(t.columns, t["V"].mean())
+t["P (W)"] = t["V"] ** 2 / 50
+sp.add_column("Run", "ln V", formula="ln(V)")
+```
+
+Several commands as one undo step; if one fails, none is applied:
+
+```python
+with sp.group("Prepare"):
+    sp.exclude("Run", [0, 1])
+    sp.sort("Run", "t", descending=True)
+```
+
+Fits with starting values, fixed parameters, a formula, and shared parameters:
+
+```python
+sp.fit("Run", "t", "V", "A*exp(-x/tau) + C", start={"tau": 2}, hold={"C": 0.2}, x_min=1, name="My fit")
+t["V2 (V)"] = 2 * t["V"]
+sp.fit_many("Run", "t", ["V", "V2"], "exp", shared=["tau"], summary=True)
+sp.fit("Run", "t", "V", "exp_offset", simulate=500)  # errors by simulation
+```
+
+Main commands. `help(sp.fit)` in the console explains each one.
+
+| Command | What it does |
+| --- | --- |
+| `load`, `load_text`, `export` | read data files, write figures and tables |
+| `new_table`, `table`, `add_column`, `set_column`, `column` | tables and columns |
+| `exclude`, `sort`, `insert_rows`, `delete_rows` | rows |
+| `plot`, `plot_function`, `plot_matrix` | make graphs |
+| `style`, `stack`, `axis`, `panel`, `graph`, `layout`, `annotate` | change graphs |
+| `fit`, `fit_many`, `analyze` | analysis |
+| `new_matrix`, `matrix`, `profile` | matrices |
+| `new`, `open`, `save`, `undo`, `redo` | project |
+
+Functions for `fit`: `line`, `proportional`, `constant`, `poly` (with `degree=3`), `exp`, `exp_offset`, `exp_double`,
+`gauss`, `lorentz`, `voigt`, `lognormal`, `multi_peak` (with `shape="gauss", count=2, baseline=1`), `sine`,
+`damped_sine`, `power`, `log`, `sigmoid`, `hill`, or a formula.
+
+Operations for `analyze`: `smooth`, `filter`, `fft`, `correlate`, `derivative`, `integral`, `interpolate`, `average`,
+`normalize`, `baseline`, `peaks`, `histogram`, `crossings`, `describe`, `weighted_mean`, `correlation`, `t_test`,
+`compare`, `normality`.
+
+```python
+out = sp.analyze("describe", "Run", None, "V")
+print(out.numbers["Mean"])
+```
+
+## Shortcuts
+
+| Keys | Command |
+| --- | --- |
+| Ctrl+K | Search a command |
+| Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S | New, open, save, save as |
+| Ctrl+I, Ctrl+E | Import, export |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+T, Ctrl+Shift+F | New table, calculated column |
+| Ctrl+G, Ctrl+0 | New graph, show all data |
+| Ctrl+F, Ctrl+M | Fit panel, fit several curves |
+| Ctrl+U | Uncertainty calculator |
+| Ctrl+Shift+C | Copy the figure |
+| Ctrl+1, Ctrl+2, Ctrl+3 | Show or hide project, tools, console |
+| F5 | Run the script |
+
+On macOS use Cmd instead of Ctrl.
