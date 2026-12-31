@@ -43,13 +43,8 @@ def parameter_gradient(model: Model, x: np.ndarray, p: np.ndarray) -> np.ndarray
     return out
 
 
-def fit(model: Model, x, y, sigma_y=None, sigma_x=None, start=None, fixed=None, bounds=None) -> FitResult:
-    """Fit ``model`` to the data.
-
-    With uncertainties, chi-square is minimised with the effective variance
-    sigma_y^2 + (f'(x) sigma_x)^2, and parameter errors follow directly from it. Without
-    them, every point weighs the same and errors are scaled to the scatter of the data.
-    """
+def usable(x, y, sigma_y, sigma_x):
+    """The points that can be fitted, without missing values, and what to tell about the others."""
     x, y = np.asarray(x, float), np.asarray(y, float)
     sy = None if sigma_y is None else np.asarray(sigma_y, float)
     sx = None if sigma_x is None else np.asarray(sigma_x, float)
@@ -71,7 +66,18 @@ def fit(model: Model, x, y, sigma_y=None, sigma_x=None, start=None, fixed=None, 
     x, y = x[ok], y[ok]
     sy = None if sy is None else sy[ok]
     sx = None if sx is None else sx[ok]
+    return x, y, sy, sx, warnings
 
+
+def fit(model: Model, x, y, sigma_y=None, sigma_x=None, start=None, fixed=None, bounds=None,
+        tolerance: float = 1e-14) -> FitResult:
+    """Fit ``model`` to the data.
+
+    With uncertainties, chi-square is minimised with the effective variance
+    sigma_y^2 + (f'(x) sigma_x)^2, and parameter errors follow directly from it. Without
+    them, every point weighs the same and errors are scaled to the scatter of the data.
+    """
+    x, y, sy, sx, warnings = usable(x, y, sigma_y, sigma_x)
     n_params = len(model.parameters)
     fixed = np.zeros(n_params, bool) if fixed is None else np.asarray(fixed, bool)
     free = ~fixed
@@ -141,7 +147,7 @@ def fit(model: Model, x, y, sigma_y=None, sigma_x=None, start=None, fixed=None, 
 
         best = optimize.least_squares(scaled, p0[free] / size, jac="3-point",
                                       bounds=(lower[free] / size, upper[free] / size), x_scale="jac",
-                                      ftol=1e-14, xtol=1e-14, gtol=1e-14, max_nfev=500 * (n_free + 1))
+                                      ftol=tolerance, xtol=tolerance, gtol=tolerance, max_nfev=500 * (n_free + 1))
         p = full(best.x * size)
         if best.status <= 0:
             warnings.append("The fit stopped before converging. Try better starting values.")
@@ -189,6 +195,49 @@ def fit(model: Model, x, y, sigma_y=None, sigma_x=None, start=None, fixed=None, 
         "weighted": weighted,
     }
     return FitResult(p, stderr, covariance, out, warnings)
+
+
+def simulate(model: Model, x, y, sigma_y, sigma_x, result: FitResult, fixed, bounds, count: int) -> FitResult:
+    """Errors of the parameters from ``count`` simulated data sets, each fitted again.
+
+    The usual errors suppose that the function is nearly straight around the minimum. This does
+    not: it takes the fitted curve as true, scatters points around it and looks at how much the
+    parameters move. The scatter comes from the uncertainties or, without them, from the
+    residuals (residual bootstrap). Always the same random numbers, so results can be repeated.
+    """
+    if not 50 <= count <= 20_000:
+        raise FitError("Simulate between 50 and 20000 data sets")
+    x, y, sy, sx, _ = usable(x, y, sigma_y, sigma_x)
+    free = ~np.asarray(fixed, bool)
+    dof = result.stats["dof"]
+    if not free.any() or dof <= 0:
+        return result
+    random = np.random.default_rng(0)
+    truth = model(x, *result.values)
+    residual = (y - truth) * np.sqrt(len(x) / dof)
+    found = []
+    for _ in range(count):
+        if sy is None and sx is None:
+            fake_x, fake_y = x, truth + random.choice(residual, len(x))
+        else:
+            fake_y = truth if sy is None else truth + sy * random.standard_normal(len(x))
+            fake_x = x if sx is None else x + sx * random.standard_normal(len(x))
+        try:
+            found.append(fit(model, fake_x, fake_y, sy, sx, result.values, fixed, bounds, 1e-8).values)
+        except (FitError, ValueError):  # a set of points this function cannot follow
+            continue
+    if len(found) < 0.9 * count:
+        raise FitError("Too many of the simulated data sets cannot be fitted. Use the standard errors.")
+    found = np.array(found)
+    low, high = np.percentile(found, [15.865, 84.135], axis=0)
+    # Half of the 68% interval, not the standard deviation, which a few extreme results can inflate.
+    stderr = np.where(free, (high - low) / 2, 0.0)
+    spread = found.std(axis=0)
+    safe = np.where(spread > 0, spread, 1.0)
+    covariance = np.atleast_2d(np.cov(found, rowvar=False)) * np.outer(stderr / safe, stderr / safe)
+    intervals = {n: [float(a), float(b)] for n, a, b, f in zip(model.parameters, low, high, free) if f}
+    return FitResult(result.values, stderr, covariance,
+                     result.stats | {"simulated": len(found), "intervals": intervals}, result.warnings)
 
 
 def fit_together(model: Model, data: list[tuple], shared: list[str], starts: list[list[float]], fixed, bounds) -> list[FitResult]:

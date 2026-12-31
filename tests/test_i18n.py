@@ -104,7 +104,8 @@ def texts_in_catalogues() -> set[str]:
         found |= {t for _, t in options}
     for p in (0.0, 0.01, 0.5, 1.0):
         found.add(report.verdict(Fit("f", stats={"p_value": p})))
-    stats = {"curves": 2, "points": 1, "dof": 1, "chi2": 1, "chi2_reduced": 1, "p_value": 1, "r2": 1, "residual_sd": 1}
+    stats = {"curves": 2, "points": 1, "dof": 1, "chi2": 1, "chi2_reduced": 1, "p_value": 1, "r2": 1, "residual_sd": 1,
+             "simulated": 1, "intervals": {"tau": [1.0, 2.0]}}
     found |= {k for k, _ in report.numbers(Fit("f", stats=stats))}
     return found - {""}
 

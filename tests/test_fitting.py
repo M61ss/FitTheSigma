@@ -190,3 +190,37 @@ def test_curves_of_different_length_with_gaps_and_partial_uncertainties():
     one, two = fitting.fit_together(model, [a, b], ["m"], [[1.0, 0.0]] * 2, [False] * 2, [(None, None)] * 2)
     assert one.values == pytest.approx([2, 1]) and two.values == pytest.approx([2, -3])
     assert "Only some of the curves have uncertainties on y" in one.warnings[0]
+
+
+def simulated(spec, x, truth, sigma, given=True, hold=()):
+    m = models.build(spec)
+    y = m(x, *truth) + np.random.default_rng(3).normal(0, sigma, len(x))
+    data = (x, y, np.full(len(x), sigma) if given else None, None)
+    fixed = [name in hold for name in m.parameters]
+    bounds = [(None, None)] * len(fixed)
+    plain = fitting.fit(m, *data, truth, fixed, bounds)
+    return plain, fitting.simulate(m, *data, plain, fixed, bounds, 1000)
+
+
+@pytest.mark.parametrize("given", [True, False])
+def test_simulated_errors_agree_with_theory_for_a_line(given):
+    plain, simulation = simulated({"key": "line"}, np.linspace(0, 1, 12), [2, 1], 0.05, given)
+    assert simulation.stderr == pytest.approx(plain.stderr, rel=0.12)
+    assert simulation.covariance[0, 1] == pytest.approx(plain.covariance[0, 1], rel=0.25)
+    assert (simulation.values == plain.values).all()
+
+
+def test_simulated_errors_show_asymmetry():
+    m, x = models.build({"key": "exp_offset"}), np.linspace(0, 3, 12)
+    y, sigma, rest = m(x, 5, 2, 1), np.full(12, 0.2), ([False] * 3, [(None, None)] * 3)
+    exact = fitting.fit(m, x, y, sigma, None, [5, 2, 1], *rest)
+    simulation = fitting.simulate(m, x, y, sigma, None, exact, *rest, 1000)
+    low, high = simulation.stats["intervals"]["tau"]
+    assert high - 2 > 1.3 * (2 - low) > 0
+
+
+def test_simulation_leaves_fixed_parameters_alone():
+    _, simulation = simulated({"key": "line"}, np.linspace(0, 1, 12), [2, 1], 0.05, hold=("q",))
+    assert simulation.stderr[1] == 0 and not simulation.covariance[1].any() and "q" not in simulation.stats["intervals"]
+    with pytest.raises(fitting.FitError):
+        fitting.simulate(models.build({"key": "line"}), [0, 1, 2], [0, 1, 2], None, None, simulation, [False] * 2, [], 3)

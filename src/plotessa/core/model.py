@@ -273,6 +273,7 @@ class Axis:
     grid: bool = False
     ticks: str = "in"  # in | out | both | none
     mirror: bool = True
+    numbers: bool = True
 
 
 @dataclass
@@ -292,6 +293,8 @@ class Trace:
     expression: str = ""
     label: str = ""  # empty: taken from the data
     axis: str = "left"  # left | right
+    factor: float = 1.0  # drawn as y * factor + offset; the data and the fits do not change
+    offset: float = 0.0
     visible: bool = True
     in_legend: bool = True
     color: str = "c1"  # c1..c8 from the palette, "ink", or #rrggbb

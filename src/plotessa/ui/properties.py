@@ -199,7 +199,8 @@ class AxisForm(QWidget):
         self.ticks.chosen.connect(lambda v: self._set(ticks=v))
         s.row(tr("Ticks"), self.ticks)
         self.grid, self.mirror, self.reversed = Check(tr("Grid")), Check(tr("Repeat on the opposite side")), Check(tr("Reversed"))
-        for key, w in (("grid", self.grid), ("mirror", self.mirror), ("reversed", self.reversed)):
+        self.numbers = Check(tr("Numbers"))
+        for key, w in (("numbers", self.numbers), ("grid", self.grid), ("mirror", self.mirror), ("reversed", self.reversed)):
             w.chosen.connect(lambda v, k=key: self._set(**{k: v}))
             s.wide(w)
 
@@ -214,6 +215,7 @@ class AxisForm(QWidget):
         self.max.set_value(axis.max)
         self.scale.set_value(axis.scale)
         self.ticks.set_value(axis.ticks)
+        self.numbers.set_value(axis.numbers)
         self.grid.set_value(axis.grid)
         self.mirror.set_value(axis.mirror)
         self.reversed.set_value(axis.reversed)
@@ -265,6 +267,11 @@ class GraphPage(Page):
         self.axis = Choice(translated((("left", "Left"), ("right", "Right"))))
         self.axis.chosen.connect(lambda v: self._style(axis=v))
         s.row(tr("Vertical axis"), self.axis)
+        self.factor, self.offset = NumberEdit(required=True), NumberEdit(required=True)
+        for key, w, title in (("factor", self.factor, "Multiply y by"), ("offset", self.offset, "Shift y by")):
+            w.committed.connect(lambda v, k=key: self._style(**{k: v}))
+            w.setToolTip(tr("Only the drawing moves: data and fits stay the same"))
+            s.row(tr(title), w)
         self.band = Choice(translated((("none", "None"), ("confidence", "Confidence (curve)"), ("prediction", "Prediction (points)"))))
         self.band.chosen.connect(lambda v: self._style(band=v))
         s.row(tr("Band"), self.band)
@@ -469,6 +476,7 @@ class GraphPage(Page):
                              (self.band, trace.kind == "fit"), (self.level, trace.kind == "fit" and trace.band != "none"),
                              (self.open, not curve and trace.marker not in ("none", "plus", "cross", "dot")),
                              (self.fill, not curve and trace.shape in ("line", "step")),
+                             (self.factor, trace.kind != "residuals"), (self.offset, trace.kind != "residuals"),
                              (self.y_errors, bool(data and data.sy is not None)),
                              (self.x_errors, bool(data and data.sx is not None)), (self.in_range, trace.kind == "fit"),
                              (self.line, curve or trace.shape in ("line", "step"))):
@@ -483,6 +491,8 @@ class GraphPage(Page):
             self.line.set_value(trace.line)
             self.line_width.set_value(trace.line_width)
             self.axis.set_value(trace.axis)
+            self.factor.set_value(trace.factor)
+            self.offset.set_value(trace.offset)
             self.band.set_value(trace.band)
             self.level.set_value(trace.band_level)
             for key, w in self.checks.items():

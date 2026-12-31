@@ -144,9 +144,9 @@ class Figure:
                 half = self._bar_width(v) / 2
                 low, high = low - half, high + half
             elif not log:
-                low, high = min(low, 0.0), max(high, 0.0)
+                low, high = min(low, trace.offset), max(high, trace.offset)
         elif (trace.fill or trace.shape == "stems") and which != "x" and not log:
-            low, high = min(low, 0.0), max(high, 0.0)
+            low, high = min(low, trace.offset), max(high, trace.offset)
         return low, high
 
     def _curve_limits(self, panel: Panel, which: str):
@@ -208,6 +208,9 @@ class Figure:
             a.ticks["right"] = ticks(g.right, int(height / (self.font * 3.2)))
         for which in a.ticks:
             owner = g.x_owner if which == "x" else g.panel
+            if not owner.axis(which).numbers:
+                major, minor, _ = a.ticks[which]
+                a.ticks[which] = [Tick(t.value, "") for t in major], minor, 0
             a.labels[which] = self._axis_label(owner, which) or (
                 self._axis_label(g.panel, which) if which == "x" and not owner.x.label else "")
         return a
@@ -459,7 +462,7 @@ class Figure:
         base = g.plot.bottom()
         scale = g.right if trace.axis == "right" else g.left
         if not scale.log:
-            base = float(np.clip(g.plot.bottom() - float(scale.fraction(0.0)) * g.plot.height(),
+            base = float(np.clip(g.plot.bottom() - float(scale.fraction(trace.offset)) * g.plot.height(),
                                  g.plot.top() - 1e4, g.plot.bottom() + 1e4))
         shown = np.isfinite(px) & np.isfinite(py)
         faded = None

@@ -85,6 +85,7 @@ single formula and shows how much each quantity weighs on the result.
 | Leave a point out of fits | Exclude tool, then click the point. Click again to include it |
 | Change an axis, a trace or the figure | Double-click it |
 | Move legend or text | Drag it |
+| Compare many curves | **Graph > Stack curves…** draws each one above the one before |
 
 **Properties** holds the rest: colours, markers, lines, logarithmic scales, second vertical axis, grids of panels,
 figure size in millimetres. The figure on screen is the figure you export, at the same proportions.
@@ -104,6 +105,8 @@ How the numbers are obtained:
 - With uncertainties, χ² is minimised with weights 1/σ². Uncertainties on x are included through the slope of the
   function (effective variance). Errors of the parameters come from the uncertainties you gave and are not rescaled.
 - Without uncertainties all points weigh the same, and the errors come from the scatter of the points.
+- **Errors by simulation** fits 500 simulated data sets and looks at how much the parameters move. It is slower, but
+  right also when the errors are not symmetric: compare the 68% interval with the value ± error.
 - The p-value is the probability of a χ² at least this large if the function is right and the uncertainties are
   correct. The sentence under the result says it in words.
 - **Confidence band**: where the curve is. **Prediction band**: where new points would fall. The default level is 68.27%.
@@ -202,6 +205,7 @@ Fits with starting values, fixed parameters, a formula, and shared parameters:
 sp.fit("Run", "t", "V", "A*exp(-x/tau) + C", start={"tau": 2}, hold={"C": 0.2}, x_min=1, name="My fit")
 t["V2 (V)"] = 2 * t["V"]
 sp.fit_many("Run", "t", ["V", "V2"], "exp", shared=["tau"], summary=True)
+sp.fit("Run", "t", "V", "exp_offset", simulate=500)  # errors by simulation
 ```
 
 Main commands. `help(sp.fit)` in the console explains each one.
@@ -212,7 +216,7 @@ Main commands. `help(sp.fit)` in the console explains each one.
 | `new_table`, `table`, `add_column`, `set_column`, `column` | tables and columns |
 | `exclude`, `sort`, `insert_rows`, `delete_rows` | rows |
 | `plot`, `plot_function`, `plot_matrix` | make graphs |
-| `style`, `axis`, `panel`, `graph`, `layout`, `annotate` | change graphs |
+| `style`, `stack`, `axis`, `panel`, `graph`, `layout`, `annotate` | change graphs |
 | `fit`, `fit_many`, `analyze` | analysis |
 | `new_matrix`, `matrix`, `profile` | matrices |
 | `new`, `open`, `save`, `undo`, `redo` | project |

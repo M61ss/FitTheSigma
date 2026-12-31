@@ -649,3 +649,24 @@ def test_matrix_editor_and_profile(window):
     window.workspace.editor(window.ctx.item_id).plot()
     settle(window)
     assert window.ctx.project.graphs and math.isfinite(z.sum())
+
+
+def test_stacking_and_simulated_errors_from_the_window(window, monkeypatch):
+    x = np.linspace(0, 10, 40)
+    window.session.new_table("S", {"x": x, "a": np.exp(-x / 3), "b": np.exp(-x / 2)})
+    name = window.session.plot("S", "x", ["a", "b"], "line")
+    window.open_item(window.ctx.project.by_name("graphs", name).id)
+    window.ctx.flush()
+    monkeypatch.setattr(dialogs.Dialog, "exec", lambda self: True)
+    window.stack_curves()
+    window.ctx.flush()
+    traces = window.ctx.project.graphs[0].panels[0].traces
+    assert traces[1].offset > 0
+    window.properties.graph_page.offset.committed.emit(3.0)
+    assert traces[0].offset == 3
+    window.fit_panel.model.set_value("exp")
+    window.fit_panel._model_changed()
+    window.fit_panel.simulate.setChecked(True)
+    window.fit_panel.fit()
+    assert window.ctx.project.fits[0].stats["simulated"] == 500
+    assert "68%" in window.fit_panel.outcome.text()

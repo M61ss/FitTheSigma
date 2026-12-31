@@ -82,6 +82,9 @@ class Source:
             out = Series(xs[keep], residual, None, None if sigma is None else sigma[keep])
         else:
             return None
+        if trace.kind == "xy" and (trace.factor != 1 or trace.offset):
+            out.y = out.y * trace.factor + trace.offset
+            out.sy = None if out.sy is None else out.sy * abs(trace.factor)
         with np.errstate(invalid="ignore"):
             out.increasing = bool(len(out.x) < 2 or np.all(np.diff(out.x) >= 0))
         return out
@@ -99,6 +102,13 @@ class Source:
 
     def curve(self, trace: Trace, x: np.ndarray) -> tuple[np.ndarray, np.ndarray | None] | None:
         """Fit or function evaluated at ``x``, with the half width of its band if it has one."""
+        found = self._curve(trace, x)
+        if found is None or (trace.factor == 1 and not trace.offset):
+            return found
+        y, half = found
+        return y * trace.factor + trace.offset, None if half is None else half * abs(trace.factor)
+
+    def _curve(self, trace: Trace, x: np.ndarray) -> tuple[np.ndarray, np.ndarray | None] | None:
         try:
             if trace.kind == "function":
                 y = np.asarray(parse(trace.expression).evaluate({"x": x}), float)

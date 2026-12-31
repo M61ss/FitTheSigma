@@ -617,7 +617,65 @@ class Session:
             from plotessa.core.expressions import parse
 
             parse(expression)
-        self._assign(self._trace(graph, trace, panel), settings)
+        if settings.get("factor") == 0:
+            raise PlotessaError("A curve cannot be multiplied by zero")
+        target = self._trace(graph, trace, panel)
+        self._assign(target, settings)
+        if target.kind == "xy" and {"factor", "offset"} & set(settings):
+            for curve in self._fits_of(self._graph(graph).panels[panel], target):
+                curve.factor, curve.offset = target.factor, target.offset
+
+    def _fits_of(self, panel: Panel, data: Trace) -> list[Trace]:
+        """The fits of a curve that are drawn with it."""
+        mine = {f.id for f in self.project.fits if (f.table, f.x, f.y) == (data.table, data.x, data.y)}
+        return [t for t in panel.traces if t.kind == "fit" and t.fit in mine]
+
+    @command("Stack curves")
+    def stack(self, graph: str, step: float | None = None, panel: int = 0) -> float:
+        """Draw each curve above the one before, to compare them without overlaps.
+
+        ``step`` is the distance between curves, chosen by itself if missing; 0 puts them back.
+        On a logarithmic axis each curve is multiplied by ``step`` once more than the one before.
+        Only the drawing changes. Returns the step.
+        """
+        p = self._panel(self._graph(graph), panel)
+        curves = [t for t in p.traces if t.kind == "xy" and t.visible]
+        if len(curves) < 2:
+            raise PlotessaError("Stacking needs at least two curves on the same panel")
+        for t in curves:
+            t.factor, t.offset = 1.0, 0.0
+        self.source.invalidate()
+        if step is None:
+            step = self._stack_step([s for t in curves if (s := self.source.series(t))], p.left.scale == "log")
+        step = float(step)
+        if p.left.scale == "log" and step < 0:
+            raise PlotessaError("On a logarithmic axis the step must be positive")
+        for i, t in enumerate(curves):
+            if p.left.scale == "log":
+                t.factor = step**i if step else 1.0
+            else:
+                t.offset = step * i
+            for curve in self._fits_of(p, t):
+                curve.factor, curve.offset = t.factor, t.offset
+        return step
+
+    @staticmethod
+    def _stack_step(series, log: bool) -> float:
+        """Smallest step that keeps every curve above the one before, plus some air."""
+        lines = []
+        for s in series:
+            good = np.isfinite(s.x) & np.isfinite(s.y) & ((s.y > 0) if log else True)
+            if good.any():
+                order = np.argsort(s.x[good], kind="stable")
+                lines.append((s.x[good][order], np.log10(s.y[good][order]) if log else s.y[good][order]))
+        gaps = [0.0]
+        for (x0, y0), (x1, y1) in zip(lines, lines[1:]):
+            shared = (x0 >= x1[0]) & (x0 <= x1[-1])
+            if shared.any():
+                gaps.append(float(np.max(y0[shared] - np.interp(x0[shared], x1, y1))))
+        air = 0.1 * max((float(np.ptp(y)) for _, y in lines), default=0.0)
+        step = max(gaps) + (air or 1.0)
+        return float(f"{10**step if log else step:.2g}")
 
     @command("Remove trace")
     def remove_trace(self, graph: str, trace: int, panel: int = 0) -> None:
@@ -750,7 +808,7 @@ class Session:
             start: dict | None = None, hold: dict | None = None, limits: dict | None = None,
             x_min: float | None = None, x_max: float | None = None, use_sigma_y: bool = True, use_sigma_x: bool = True,
             graph: str | None = None, panel: int = 0, band: str = "none", residuals: bool = False,
-            **options) -> FitView:
+            simulate: int = 0, **options) -> FitView:
         """Fit a function to two columns.
 
         model    name of a built-in function ("line", "gauss", "poly" with degree=3,
@@ -760,12 +818,15 @@ class Session:
         limits   allowed ranges, e.g. {"tau": (0, None)}
         name     refitting with the name of an existing fit updates it
         graph    draw the curve there; with residuals=True add a panel of residuals
+        simulate how many data sets to simulate for the errors, e.g. 500; 0 uses the standard errors
         """
         t = self._table(table)
         m = self._model(model, options, start, hold, limits)
         data = self._fit_input(t, x, y, x_min, x_max, use_sigma_y, use_sigma_x)
         initial, fixed, bounds = self._fit_settings(m, data, start, hold, limits)
         result = fitting.fit(m, *data, initial, fixed, bounds)
+        if simulate:
+            result = fitting.simulate(m, *data, result, fixed, bounds, int(simulate))
         settings = {"x_min": x_min, "x_max": x_max, "use_sigma_y": use_sigma_y, "use_sigma_x": use_sigma_x}
         fit = self._store_fit(name or self.translate(m.label), name is not None, m, t, x, y, result, fixed, bounds, settings)
         if graph is not None:
@@ -777,7 +838,7 @@ class Session:
                  start: dict | None = None, hold: dict | None = None, limits: dict | None = None,
                  x_min: float | None = None, x_max: float | None = None, use_sigma_y: bool = True, use_sigma_x: bool = True,
                  graph: str | None = None, panel: int = 0, band: str = "none", summary: bool = False,
-                 **options) -> list[FitView]:
+                 simulate: int = 0, **options) -> list[FitView]:
         """Fit the same function to several columns.
 
         shared   parameters with one value for all the curves, found by fitting them together,
@@ -789,6 +850,8 @@ class Session:
         t = self._table(table)
         if not y:
             raise PlotessaError("Choose at least one column to plot")
+        if simulate and shared:
+            raise PlotessaError("Errors by simulation are not available for curves with shared parameters")
         m = self._model(model, options, start, hold, limits, shared)
         settings = {"x_min": x_min, "x_max": x_max, "use_sigma_y": use_sigma_y, "use_sigma_x": use_sigma_x}
         data, results, fits = [], [], []
@@ -798,6 +861,8 @@ class Session:
                 data.append((points, *self._fit_settings(m, points, start, hold, limits)))
                 if not shared:
                     results.append(fitting.fit(m, *points, *data[-1][1:]))
+                    if simulate:
+                        results[-1] = fitting.simulate(m, *points, results[-1], *data[-1][2:], int(simulate))
             except PlotessaError as exc:
                 raise PlotessaError(f'The fit of "{name}" failed: {exc}') from exc
         if shared:
@@ -895,6 +960,8 @@ class Session:
                           axis=data.axis if data else "left")
             p.traces.append(curve)
         curve.band = band
+        if data:
+            curve.factor, curve.offset = data.factor, data.offset
         below = next((q for q in g.panels if any(t.kind == "residuals" and t.fit == fit.id for t in q.traces)), None)
         if residuals and below is None:
             self._residual_panel(g, p, fit, data)

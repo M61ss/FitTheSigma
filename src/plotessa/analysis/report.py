@@ -44,6 +44,11 @@ def numbers(fit: Fit) -> list[tuple[str, str]]:
         rows.append(("R²", f"{s['r2']:.6f}".rstrip("0").rstrip(".")))
     if s.get("residual_sd") is not None:
         rows.append(("Residual deviation", format_number(s["residual_sd"], 3)))
+    if s.get("simulated"):
+        rows.append(("Simulated data sets", str(s["simulated"])))
+        for name, (low, high) in s["intervals"].items():
+            digits = max(2, math.ceil(math.log10(max(abs(low), abs(high)) / (high - low))) + 2) if high > low else 6
+            rows.append((f"68% interval of {name}", f"{format_number(low, digits)} … {format_number(high, digits)}"))
     return rows
 
 

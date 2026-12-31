@@ -262,3 +262,39 @@ def test_assigning_a_column_understands_the_unit():
     columns = [(c.name, c.unit) for c in sp.project.tables[0].columns]
     assert columns == [("V", "V"), ("V2", "mV"), ("V (mV)", "")]
     assert list(t["V2"]) == [3, 6] and list(t["V"]) == [1, 2]
+
+
+def stacked():
+    sp = Session()
+    x = np.linspace(0, 10, 50)
+    sp.new_table("S", {"x": x, **{f"y{i}": 1 + i * 0.1 + np.exp(-((x - 5) ** 2)) for i in range(3)}})
+    sp.column("S", "y1", uncertainty=0.1)
+    return sp, sp.plot("S", "x", ["y0", "y1", "y2"], "line")
+
+
+def test_stacked_curves_do_not_cross():
+    sp, graph = stacked()
+    sp.fit("S", "x", "y1", "gauss", graph=graph)
+    before = sp.table("S")["y1"]
+    step = sp.stack(graph)
+    traces = sp.project.graphs[0].panels[0].traces
+    a, b, c = (sp.source.series(t).y for t in traces[:3])
+    assert (b > a).all() and (c > b).all()
+    assert [t.offset for t in traces] == [0, step, 2 * step, step]  # the fit follows its curve
+    x = np.array([5.0])
+    assert sp.source.curve(traces[3], x)[0][0] == pytest.approx(2.1 + step, abs=1e-3)
+    assert (sp.table("S")["y1"] == before).all()
+    sp.stack(graph, 0)
+    assert all(t.offset == 0 for t in sp.project.graphs[0].panels[0].traces)
+
+
+def test_stacking_multiplies_on_a_logarithmic_axis():
+    sp, graph = stacked()
+    sp.axis(graph, "left", scale="log")
+    step = sp.stack(graph)
+    traces = sp.project.graphs[0].panels[0].traces
+    assert [t.factor for t in traces] == pytest.approx([1, step, step**2]) and step > 1
+    s = sp.source.series(traces[1])
+    assert s.sy[0] == pytest.approx(0.1 * step)
+    with pytest.raises(PlotessaError):
+        sp.style(graph, 0, factor=0)

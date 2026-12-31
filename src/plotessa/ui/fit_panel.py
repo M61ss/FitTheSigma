@@ -78,6 +78,9 @@ class FitPanel(Page):
         self.sigma_y, self.sigma_x = Check(tr("Use uncertainties on y"), True), Check(tr("Use uncertainties on x"), True)
         s.wide(self.sigma_y)
         s.wide(self.sigma_x)
+        self.simulate = Check(tr("Errors by simulation"))
+        self.simulate.setToolTip(tr("Fits 500 simulated data sets. Slower, but right also when errors are not symmetric"))
+        s.wide(self.simulate)
 
         s = self.section("Parameters")
         holder = QWidget()
@@ -284,6 +287,8 @@ class FitPanel(Page):
             settings["use_sigma_y"] = False
         if not self.sigma_x.isChecked():
             settings["use_sigma_x"] = False
+        if self.simulate.isChecked():
+            settings["simulate"] = 500
         if self.band.currentData() != "none":
             settings["band"] = self.band.currentData()
         return model, settings

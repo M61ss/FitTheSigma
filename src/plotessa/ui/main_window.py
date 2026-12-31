@@ -43,7 +43,7 @@ from plotessa.ui.properties import Properties
 from plotessa.ui.table_editor import TableEditor
 from plotessa.ui.text_editors import MatrixEditor, NoteEditor, ScriptEditor
 from plotessa.ui.welcome import Welcome
-from plotessa.ui.widgets import popup, tool
+from plotessa.ui.widgets import NumberEdit, label, popup, tool
 
 
 class Banner(QFrame):
@@ -354,6 +354,7 @@ class MainWindow(QMainWindow):
         a(m, "Add data…", self.properties.graph_page._add_data)
         a(m, "Add function…", self.properties.graph_page._add_function)
         a(m, "Add text…", lambda: self._graph_do(lambda v: v.add_text(self.ctx.panel)), icon="text")
+        a(m, "Stack curves…", self.stack_curves)
         m.addSeparator()
         a(m, "Show all data", lambda: self._graph_do(lambda v: v.autoscale()), "Ctrl+0", "autoscale")
         a(m, "Copy as picture", lambda: self._graph_do(lambda v: v.copy_picture()), "Ctrl+Shift+C")
@@ -490,7 +491,7 @@ class MainWindow(QMainWindow):
         undo.setText(tr("Undo") + (f": {tr(project.undo_label)}" if project.undo_label else ""))
         redo.setText(tr("Redo") + (f": {tr(project.redo_label)}" if project.redo_label else ""))
         is_graph, is_table = isinstance(item, Graph), isinstance(item, Table)
-        for key in ("Add data…", "Add function…", "Add text…", "Show all data", "Copy as picture"):
+        for key in ("Add data…", "Add function…", "Add text…", "Stack curves…", "Show all data", "Copy as picture"):
             self.actions_[key].setEnabled(is_graph)
         for key in ("Add column", "Add calculated column…"):
             self.actions_[key].setEnabled(is_table)
@@ -522,6 +523,14 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(w)
         self.stack.setCurrentWidget(w)
         self.banner.raise_()
+
+    def stack_curves(self) -> None:
+        dialog = dialogs.Dialog(self, tr("Stack curves"), tr("Stack"), 400)
+        step = NumberEdit(placeholder=tr("Automatic"))
+        dialog.form.addRow(tr("Step between curves"), step)
+        dialog.insert(label(tr("Each curve is drawn above the one before. The data do not change. A step of 0 puts them back."), "muted"))
+        if dialog.exec():
+            self.ctx.do(self.session.stack, self.ctx.item.name, step.value(), self.ctx.panel)
 
     def show_tool(self, widget) -> None:
         self.docks["side"].show()

@@ -457,10 +457,11 @@ class FigureView(QWidget):
             if hit:
                 trace, row = hit[4], hit[2]
                 s = self.ctx.session.source.series(trace)
+                y = (float(s.y[row]) - trace.offset) / trace.factor  # the value measured, wherever it is drawn
                 sx = f" ± {format_number(float(s.sx[row]), 2)}" if s.sx is not None else ""
-                sy = f" ± {format_number(float(s.sy[row]), 2)}" if s.sy is not None else ""
+                sy = f" ± {format_number(float(s.sy[row]) / abs(trace.factor), 2)}" if s.sy is not None else ""
                 text = tr("{name}, row {row}:  x = {x}   y = {y}", name=markup.plain(self.ctx.session.source.label(trace)),
-                          row=row + 1, x=format_number(float(s.x[row]), 7) + sx, y=format_number(float(s.y[row]), 7) + sy)
+                          row=row + 1, x=format_number(float(s.x[row]), 7) + sx, y=format_number(y, 7) + sy)
                 self._hover = (hit[3], text)
             else:
                 x, y = g.to_data(unit)
