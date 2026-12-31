@@ -844,3 +844,10 @@ def matrix_operations():
     from plotessa.analysis.matrices import MATRIX_OPERATIONS
 
     return list(MATRIX_OPERATIONS)
+
+
+def test_analysis_part_of_the_self_test(application, tmp_path):
+    from plotessa.app import _self_test_analysis
+
+    _self_test_analysis(application.ctx.session, tmp_path)
+    assert (tmp_path / "matrix.pdf").stat().st_size > 1000
