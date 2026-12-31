@@ -7,7 +7,8 @@ import math
 from plotessa.analysis import models
 from plotessa.core.model import Fit
 from plotessa.core.numbers import format_measure, format_number
-from plotessa.plotting.markup import escape
+from plotessa.core.times import format_date
+from plotessa.plotting.markup import escape, plain
 
 
 def verdict(fit: Fit) -> str:
@@ -34,6 +35,8 @@ def value_text(parameter, markup: bool = False) -> str:
 def numbers(fit: Fit) -> list[tuple[str, str]]:
     s = fit.stats
     rows = [("Points", str(s.get("points", ""))), ("Degrees of freedom", str(s.get("dof", "")))]
+    if fit.x_origin:
+        rows.append(("x is in seconds from", format_date(fit.x_origin, 0)))
     if s.get("curves"):
         rows.insert(0, ("Curves fitted together", str(s["curves"])))
     if s.get("chi2") is not None:
@@ -48,7 +51,7 @@ def numbers(fit: Fit) -> list[tuple[str, str]]:
         rows.append(("Simulated data sets", str(s["simulated"])))
         for name, (low, high) in s["intervals"].items():
             digits = max(2, math.ceil(math.log10(max(abs(low), abs(high)) / (high - low))) + 2) if high > low else 6
-            rows.append((f"68% interval of {name}", f"{format_number(low, digits)} … {format_number(high, digits)}"))
+            rows.append((f"68% interval of {plain(escape(name))}", f"{format_number(low, digits)} … {format_number(high, digits)}"))
     return rows
 
 
@@ -65,8 +68,6 @@ def correlation(fit: Fit) -> list[list[float]]:
 
 def as_text(fit: Fit, translate=lambda s: s) -> str:
     model = models.build(fit.model)
-    from plotessa.plotting.markup import plain
-
     lines = [f"{fit.name}: y = {plain(model.formula)}", ""]
     width = max(len(p.name) for p in fit.parameters)
     lines += [f"{p.name.ljust(width)} = {value_text(p)}" + (f"  ({translate('fixed')})" if p.fixed else "")

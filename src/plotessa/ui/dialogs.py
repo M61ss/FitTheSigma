@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from plotessa import APP_NAME, __version__
 from plotessa.analysis import models
+from plotessa.core import times
 from plotessa.core.errors import PlotessaError
 from plotessa.core.expressions import CONSTANTS, FUNCTIONS, free_parameters, parse, propagate, quote
 from plotessa.core.model import Column, Graph, Matrix, Table, Uncertainty
@@ -430,6 +431,9 @@ class ImportTextDialog(Dialog):
         self.table.setRowCount(rows)
         self.table.setHorizontalHeaderLabels([f"{n} ({u})" if u else n for n, u, _ in loaded.columns])
         for j, (_, _, values) in enumerate(loaded.columns):
+            if values.dtype.kind in "mM":
+                kind, seconds = times.from_numpy(values[:rows])
+                values = [times.write(v, kind) for v in seconds]
             for i in range(rows):
                 v = values[i]
                 self.table.setItem(i, j, QTableWidgetItem(v if isinstance(v, str) else "" if np.isnan(v) else f"{v:.8g}"))

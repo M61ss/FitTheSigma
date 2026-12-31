@@ -219,7 +219,11 @@ class FitPanel(Page):
             x, y, *_ = self.session.fit_data(table, table.column(names[1]) if names[1] else None, table.column(names[2]), low, high)
         except PlotessaError:
             return None
-        return (x, y) if len(x) else None
+        return (x - self._origin(), y) if len(x) else None
+
+    def _origin(self) -> float:
+        column = self.picker.x_column()
+        return column.origin if column else 0.0
 
     def guess(self, only: str | None = None) -> None:
         model, points = self._built(), self._points()
@@ -248,9 +252,11 @@ class FitPanel(Page):
         if model is None or not values or any(v is None for v in values):
             curve = None
         else:
+            origin = self._origin()
+
             def curve(x):
                 try:
-                    return model(x, *values)
+                    return model(x - origin, *values)
                 except PlotessaError:
                     return None
         if curve is not None or self.ctx.preview is not None:

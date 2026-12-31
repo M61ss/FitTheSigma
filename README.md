@@ -16,10 +16,11 @@ for a paper or a lab report. For Windows, macOS and Linux.
 - **Uncertainties everywhere.** Give a column its uncertainty once. Calculated columns propagate it, graphs draw it, fits
   weigh with it, on y and on x.
 - **Fits you can trust and read.** 17 functions, several peaks at once, or your own formula. Values rounded with their
-  errors, χ² and p-value explained in a sentence, residuals and bands with a click. Several curves can share parameters.
+  errors, χ² and p-value explained in a sentence, residuals and bands with a click. Errors by simulation when the usual ones are
+  not enough. Several curves can share parameters.
 - **Figures as you see them.** Sizes in millimetres, vector PDF and SVG, pictures up to 1200 dpi. The screen shows exactly
   what is exported.
-- **Your files.** Text with any separator or decimal comma, Excel, HDF5, MATLAB, NumPy, images, and Igor Pro waves and
+- **Your files.** Text with any separator, decimal comma or dates, Excel, HDF5, MATLAB, NumPy, images, and Igor Pro waves and
   experiments.
 - **Analysis.** Smoothing, filters, Fourier transform, peaks, baselines, histograms, statistical tests.
 - **Every click is a script.** The console writes the Python line of each action. Save the history and run it on the next

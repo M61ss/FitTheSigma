@@ -59,6 +59,7 @@ class Column:
     uncertainty: Uncertainty = field(default_factory=Uncertainty)
     comment: str = ""
     decimals: int = -1
+    display: str = "number"  # number | date | time: the last two hold seconds, see core/times.py
     id: str = field(default_factory=new_id)
     error: str = ""  # why the formula could not be calculated
 
@@ -69,6 +70,17 @@ class Column:
     @property
     def label(self) -> str:
         return f"{self.name} ({self.unit})" if self.unit else self.name
+
+    @property
+    def measured_in(self) -> str:
+        """Unit of the values as numbers."""
+        return self.unit if self.display == "number" else "s"
+
+    @property
+    def origin(self) -> float:
+        """Zero of x for fits. Functions of the seconds since 1970 would be useless, so dates start at the first one."""
+        good = self.values[np.isfinite(self.values)] if self.display == "date" and not self.is_text else ()
+        return float(good.min()) if len(good) else 0.0
 
 
 @dataclass
@@ -409,6 +421,7 @@ class Fit:
     x_max: float | None = None
     use_sigma_y: bool = True
     use_sigma_x: bool = True
+    x_origin: float = 0.0  # the function is evaluated at x - x_origin
     parameters: list[FitParameter] = field(default_factory=list)
     covariance: list[list[float]] = field(default_factory=list)
     stats: dict = field(default_factory=dict)

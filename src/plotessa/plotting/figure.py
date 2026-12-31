@@ -182,10 +182,14 @@ class Figure:
         low = min((v[0] for v in known), default=None)
         high = max((v[1] for v in known), default=None)
         g = PanelGeometry(panel, x_owner=owner)
-        g.x = make_scale(owner.x, low, high, all(v[2] for v in known) if known else True)
-        g.left = make_scale(panel.left, *self._limits(panel, "left"))
+        def kind(panels, which):
+            traces = [t for p in panels for t in p.traces if t.visible and (which == "x" or t.axis == which)]
+            return self.source.axis_kind(traces, "x" if which == "x" else "y")
+
+        g.x = make_scale(owner.x, low, high, all(v[2] for v in known) if known else True, kind(members, "x"))
+        g.left = make_scale(panel.left, *self._limits(panel, "left"), kind([panel], "left"))
         if any(t.axis == "right" and t.visible for t in panel.traces):
-            g.right = make_scale(panel.right, *self._limits(panel, "right"))
+            g.right = make_scale(panel.right, *self._limits(panel, "right"), kind([panel], "right"))
         return g
 
     # --- layout -----------------------------------------------------------------------
@@ -202,7 +206,7 @@ class Figure:
 
     def _measure(self, g: PanelGeometry, width: float, height: float) -> _Axes:
         a = _Axes()
-        a.ticks["x"] = ticks(g.x, int(width / (self.font * 5.2)))
+        a.ticks["x"] = ticks(g.x, int(width / (self.font * (5.2 if g.x.kind == "number" else 7))))
         a.ticks["left"] = ticks(g.left, int(height / (self.font * 3.2)))
         if g.right:
             a.ticks["right"] = ticks(g.right, int(height / (self.font * 3.2)))
@@ -252,7 +256,7 @@ class Figure:
                     side_need = self.font * 1.3 + self._colorbar_text_width(p) + 14 * U
                     right[p.column] = max(right[p.column], side_need + (right[p.column] if g.right else 0))
                 if lowest:
-                    need = self._tick_length(p.x) + 3 * U + line
+                    need = self._tick_length(p.x) + 3 * U + max((self._text(t.label).height for t in a.ticks["x"][0]), default=line)
                     if a.labels["x"] or a.ticks["x"][2]:
                         need += self._text(a.labels["x"] or "0").height + 1.5 * U
                     bottom[p.row] = max(bottom[p.row], need)
@@ -398,16 +402,16 @@ class Figure:
 
         painter.setPen(self._color("ink"))
         gap = 3 * U
-        line_height = self._text("0").height
         if g.x_owner is p:
             major, _, power = axes.ticks["x"]
+            line_height = max((self._text(t.label).height for t in major), default=self._text("0").height)
             y = plot.bottom() + self._tick_length(x_axis) + gap
             last_end = -math.inf
             for t in sorted(major, key=lambda t: float(g.x.fraction(t.value))):
                 block = self._text(t.label)
                 x = plot.left() + float(g.x.fraction(t.value)) * plot.width() - block.width / 2
                 if x > last_end:
-                    block.draw(painter, x, y)
+                    block.draw(painter, x, y, 0.5)
                     last_end = x + block.width + 2 * U
             y += line_height + 1.5 * U
             if axes.labels["x"]:

@@ -13,7 +13,7 @@ from plotessa.examples import EXAMPLES
 
 ROOT = Path(plotessa.__file__).parent
 # Identical in Italian, or not words.
-SAME = {"OK", "|", "Script", "Gaussian", "Lorentzian", "Hill", "Voigt", "Hann", "Hamming", "Blackman", "Log", "-", "MATLAB", "Excel",
+SAME = {"OK", "|", "Script", "Hill", "Voigt", "Hann", "Hamming", "Blackman", "Log", "-", "MATLAB", "Excel",
         "HDF5", "NumPy", "Igor Pro", "Line {n}: ", "&File", "a)", "Slide 16:9", "No", "Min", "Max", "RMS", "W", "t", "χ²", "R²",
         "Levene", "Savitzky–Golay", "Mann–Whitney", "Kolmogorov–Smirnov", "Pearson r", "Spearman ρ", "p-value",
         "Peak", "Area", "Area = 1", "Console", "File", "Fit", "Formula", "Parabola", "Test", "dy/dx", "p-value (Pearson)",
@@ -106,7 +106,7 @@ def texts_in_catalogues() -> set[str]:
         found.add(report.verdict(Fit("f", stats={"p_value": p})))
     stats = {"curves": 2, "points": 1, "dof": 1, "chi2": 1, "chi2_reduced": 1, "p_value": 1, "r2": 1, "residual_sd": 1,
              "simulated": 1, "intervals": {"tau": [1.0, 2.0]}}
-    found |= {k for k, _ in report.numbers(Fit("f", stats=stats))}
+    found |= {k for k, _ in report.numbers(Fit("f", stats=stats, x_origin=1.0))}
     return found - {""}
 
 

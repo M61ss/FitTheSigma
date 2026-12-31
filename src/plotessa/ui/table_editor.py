@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from plotessa.core import times
 from plotessa.core.model import Column, Table
 from plotessa.core.numbers import format_number
 from plotessa.i18n import tr
@@ -37,6 +38,8 @@ def cell_text(column: Column, row: int, full: bool = False) -> str:
         return str(value)
     if np.isnan(value):
         return ""
+    if column.display != "number":
+        return times.write(float(value), column.display, column.decimals if column.decimals >= 0 and not full else None)
     if full:
         return repr(float(value)).removesuffix(".0")
     return f"{value:.{column.decimals}f}" if column.decimals >= 0 else f"{value:.8g}"
@@ -221,6 +224,10 @@ class TableEditor(QWidget):
 
     def refresh(self) -> None:
         self.model.refresh()
+        header = self.grid.horizontalHeader()
+        for i, column in enumerate(self.table.columns):
+            if column.display == "date" and header.sectionSize(i) == header.defaultSectionSize():
+                header.resizeSection(i, 150)  # room for the day and the time
         self._summarize()
 
     # selection
@@ -268,7 +275,7 @@ class TableEditor(QWidget):
             for r in self.grid.selectionModel().selection():
                 for c in range(r.left(), min(r.right() + 1, len(self.table.columns))):
                     column = self.table.columns[c]
-                    if not column.is_text:
+                    if not column.is_text and column.display == "number":
                         pieces.append(column.values[r.top() : r.bottom() + 1])
             values = np.concatenate(pieces) if pieces else np.array([])
             values = values[np.isfinite(values)]

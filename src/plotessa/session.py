@@ -7,6 +7,7 @@ is a script that repeats it.
 
 from __future__ import annotations
 
+import datetime
 import functools
 import inspect
 import re
@@ -19,6 +20,7 @@ import numpy as np
 
 from plotessa.analysis import fitting, models, report
 from plotessa.analysis.operations import OPERATIONS, Data, Output
+from plotessa.core import times
 from plotessa.core.errors import PlotessaError
 from plotessa.core.model import (
     Annotation,
@@ -57,6 +59,7 @@ CHOICES = {
     "marker": ("none", "circle", "square", "triangle", "diamond", "plus", "cross", "star", "dot"),
     "axis": ("left", "right"), "band": ("none", "confidence", "prediction"), "scale": ("linear", "log"),
     "ticks": ("in", "out", "both", "none"), "coords": ("panel", "data"),
+    "display": times.KINDS,
     "legend": ("auto", "none", "custom", "top-left", "top-right", "bottom-left", "bottom-right"),
 }
 
@@ -64,9 +67,13 @@ CHOICES = {
 def _show(value) -> str:
     """The value as Python source. Long data are cut to "...": the history is meant to be read."""
     if isinstance(value, np.ndarray):
-        return f"np.array({_show(value.tolist())})" if value.size <= 200 else "..."
+        return f"np.array({_show(list(value) if value.dtype.kind in 'mM' else value.tolist())})" if value.size <= 200 else "..."
     if isinstance(value, Path):
         return repr(str(value))
+    if isinstance(value, (datetime.date, np.datetime64)):
+        return f"np.datetime64('{np.datetime64(value)}')"
+    if isinstance(value, (datetime.timedelta, np.timedelta64)):
+        return f"np.timedelta64({np.timedelta64(value, 'us').astype(int)}, 'us')"
     if isinstance(value, np.generic):
         return _show(value.item())
     if isinstance(value, float) and not np.isfinite(value):
@@ -163,7 +170,7 @@ class FitView:
         return self.values[name]
 
     def __call__(self, x):
-        return models.build(self._fit.model)(x, *self._fit.values())
+        return models.build(self._fit.model)(np.asarray(x, float) - self._fit.x_origin, *self._fit.values())
 
     def __repr__(self) -> str:
         return report.as_text(self._fit)
@@ -352,7 +359,7 @@ class Session:
             if item.matrix is not None:
                 self.project.matrices.append(Matrix(name, frozen(item.matrix), *item.x_scale, *item.y_scale))
             else:
-                self.project.tables.append(Table(name, [Column(n, frozen(v), u) for n, u, v in item.columns]))
+                self.project.tables.append(Table(name, [self._new_column(n, v, u) for n, u, v in item.columns]))
             names.append(name)
         return names
 
@@ -365,9 +372,27 @@ class Session:
             table.columns = [Column("x", blank), Column("y", blank)]
         for key, values in (columns or {}).items():
             label, unit = readers.split_unit(key)
-            table.columns.append(Column(table.unique_column_name(label), self._values(values), unit))
+            table.columns.append(self._new_column(table.unique_column_name(label), values, unit))
         self.project.tables.append(table)
         return table.name
+
+    def _new_column(self, name: str, values, unit: str = "") -> Column:
+        values, display = self._timed(values)
+        return Column(name, self._values(values), unit, display=display)
+
+    @staticmethod
+    def _timed(values) -> tuple[object, str]:
+        """Dates and durations of Python or NumPy as seconds, and how to show them."""
+        array = np.asarray(values)
+        if array.dtype.kind == "O" and array.size and all(isinstance(v, (datetime.date, datetime.timedelta)) for v in array.flat):
+            try:
+                array = array.astype("datetime64[us]" if isinstance(array.flat[0], datetime.date) else "timedelta64[us]")
+            except (TypeError, ValueError) as exc:
+                raise PlotessaError("Dates and durations cannot be mixed in a column") from exc
+        if array.dtype.kind in "mM":
+            display, seconds = times.from_numpy(array)
+            return seconds, display
+        return values, "number"
 
     @staticmethod
     def _values(values) -> np.ndarray:
@@ -391,6 +416,8 @@ class Session:
             used = {c.name for c in t.columns}
             name = next(n for n in map(readers.default_name, range(10_000)) if n not in used)
         column = Column(t.unique_column_name(name), unit=unit, formula=formula)
+        if values is not None:
+            values, column.display = self._timed(values)
         column.values = self._values(values) if values is not None else frozen(np.full(t.rows, np.nan))
         column.uncertainty = Uncertainty("auto") if formula and uncertainty is None else self._uncertainty(t, uncertainty)
         t.columns.insert(len(t.columns) if position is None else position, column)
@@ -411,11 +438,18 @@ class Session:
                 return
             column = label
         c = t.column(column)
+        values, display = self._timed(values)
+        if display != "number":
+            c.display = display
         c.values, c.formula = self._values(values), ""
 
     @command("Column settings")
     def column(self, table: str, column: str, **settings) -> None:
-        """Set name, unit, formula, uncertainty, comment or decimals."""
+        """Set name, unit, formula, uncertainty, comment, decimals or display.
+
+        display  "number", "date" or "time" (h:mm:ss). The last two show a number of seconds;
+                 a column of text is read
+        """
         t = self._table(table)
         c = t.column(column)
         if "uncertainty" in settings:
@@ -435,7 +469,13 @@ class Session:
             c.formula = formula
         if "name" in settings:
             t.rename_column(c, settings.pop("name"))
-        self._assign(c, settings, ("unit", "comment", "decimals"))
+        kind = settings.get("display", "number")
+        if c.is_text and kind in ("date", "time"):
+            found = times.read_column(list(c.values), readers.MISSING)
+            if found is None or found[0] != kind:
+                raise PlotessaError(f'Column "{c.name}" contains text that is not a date or a time')
+            c.values = frozen(found[1])
+        self._assign(c, settings, ("unit", "comment", "decimals", "display"))
 
     @command("Edit cells")
     def set_cells(self, table: str, row: int, column: int, cells: Sequence[Sequence[str]]) -> None:
@@ -450,11 +490,23 @@ class Session:
                 raise PlotessaError(f'Column "{c.name}" is calculated by a formula. Remove the formula to edit it.')
             texts = [r[j] if j < len(r) else "" for r in cells]
             size = max(len(c.values), row + len(texts))
-            numbers = [readers.parse_number(v) for v in texts]
+            if not c.is_text and not np.isfinite(c.values).any() and any(v.strip() for v in texts):
+                found = times.read_column(texts)  # an empty column takes the kind of what is typed first
+                c.display = found[0] if found else "number"
+                numbers = [None if np.isnan(v) else v for v in found[1]] if found else [readers.parse_number(v) for v in texts]
+            elif c.display != "number" and not c.is_text:
+                numbers = [times.parse(v, c.display) for v in texts]
+            else:
+                numbers = [readers.parse_number(v) for v in texts]
             if any(n is None and v.strip() for n, v in zip(numbers, texts)) and not c.is_text:
                 if np.isfinite(c.values).any():
                     bad = next(v for n, v in zip(numbers, texts) if n is None and v.strip())
+                    if c.display == "date":
+                        raise PlotessaError(f'"{bad}" is not a date')
+                    if c.display == "time":
+                        raise PlotessaError(f'"{bad}" is not a time, h:mm:ss')
                     raise PlotessaError(f'"{bad}" is not a number')
+                c.display = "number"
                 c.values = frozen(np.full(len(c.values), "", dtype=object))
             if c.is_text:
                 new = np.full(size, "", dtype=object)
@@ -890,7 +942,7 @@ class Session:
         xs, ys, sy, sx = self.fit_data(t, t.column(x) if x else None, t.column(y), x_min, x_max)
         if len(xs) == 0:
             raise fitting.FitError("There are no points to fit in this range")
-        return xs, ys, sy if use_sigma_y else None, sx if use_sigma_x else None
+        return xs - (t.column(x).origin if x else 0), ys, sy if use_sigma_y else None, sx if use_sigma_x else None
 
     @staticmethod
     def _fit_settings(m: models.Model, data, start, hold, limits) -> tuple[list, list, list]:
@@ -911,7 +963,8 @@ class Session:
         fit.x, fit.y = x_column.id if x_column else "", y_column.id
         for key, value in settings.items():
             setattr(fit, key, value)
-        units = (x_column.unit if x_column else "", y_column.unit)
+        fit.x_origin = x_column.origin if x_column else 0.0
+        units = (x_column.measured_in if x_column else "", y_column.measured_in)
         fit.parameters = [
             FitParameter(n, float(v), None if f else float(e), f, *b, models.parameter_unit(m, n, *units))
             for n, v, e, f, b in zip(m.parameters, result.values, result.stderr, fixed, bounds)]
@@ -1016,8 +1069,8 @@ class Session:
         if x_max is not None:
             keep &= xs <= x_max
         sigma = t.sigma(cy)
-        return Data(xs[keep], cy.values[keep], cx.name if cx else self.translate("Row"), cy.name, cx.unit if cx else "",
-                    cy.unit, None if sigma is None else sigma[keep], None if c2 is None else c2.values[keep],
+        return Data(xs[keep] - (cx.origin if cx else 0), cy.values[keep], cx.name if cx else self.translate("Row"), cy.name, cx.measured_in if cx else "",
+                    cy.measured_in, None if sigma is None else sigma[keep], None if c2 is None else c2.values[keep],
                     c2.name if c2 else "")
 
     @command("Analysis")
@@ -1029,11 +1082,15 @@ class Session:
         if op is None:
             raise PlotessaError(f"Unknown operation: {operation}")
         out = op.run(self.input_data(table, x, y, second, x_min, x_max), **options)
+        source = self._table(table)
         if out.columns:
             title = name or f"{self.translate(op.label)} {y}"
             result = Table(self.project.unique_name(title))
             for label, unit, values in out.columns:
-                result.columns.append(Column(result.unique_column_name(self.translate(label)), frozen(np.array(values, float)), unit))
+                like = next((c for n, c in ((x, x and source.column(x)), (y, source.column(y))) if n == label and c.display != "number"), None)
+                values = np.array(values, float) + (like.origin if like and like.name == x else 0)
+                result.columns.append(Column(result.unique_column_name(self.translate(label)), frozen(values),
+                                             "" if like else unit, display=like.display if like else "number"))
             if operation in ("histogram", "average"):  # the last column is the uncertainty of the second
                 result.columns[1].uncertainty = Uncertainty("column", column=result.columns[2].id)
             self.project.tables.append(result)

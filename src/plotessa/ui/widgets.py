@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from plotessa.core import times
 from plotessa.core.numbers import parse_number
 from plotessa.i18n import tr
 from plotessa.plotting import colors
@@ -35,6 +36,7 @@ class NumberEdit(QLineEdit):
     def __init__(self, value: float | None = None, placeholder: str = "", integer: bool = False, required: bool = False):
         super().__init__()
         self.integer, self.required = integer, required
+        self.kind = "number"  # or "date", "time": seconds, typed and shown as such
         self.setPlaceholderText(placeholder)
         self._last: float | None = None
         self.set_value(value)
@@ -42,6 +44,8 @@ class NumberEdit(QLineEdit):
         self.textEdited.connect(lambda: self._mark(self.valid()))
 
     def value(self) -> float | None:
+        if self.kind != "number":
+            return times.parse(self.text(), self.kind)
         number = parse_number(self.text())
         return int(number) if number is not None and self.integer and abs(number) < 1e15 else number
 
@@ -50,9 +54,16 @@ class NumberEdit(QLineEdit):
 
     def set_value(self, value: float | None) -> None:
         self._last = value
-        self.setText("" if value is None else f"{value:.10g}")
+        self.setText("" if value is None else f"{value:.10g}" if self.kind == "number" else times.write(value, self.kind, 0))
+        if self.kind != "number":  # the field is often narrower than a date
+            self.setToolTip(self.text())
         self.setCursorPosition(0)
         self._mark(True)
+
+    def set_kind(self, kind: str) -> None:
+        if kind != self.kind:
+            value, self.kind = self._last, kind
+            self.set_value(value)
 
     def _mark(self, ok: bool) -> None:
         if self.property("invalid") != (not ok):

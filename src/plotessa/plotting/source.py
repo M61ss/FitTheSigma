@@ -77,7 +77,7 @@ class Source:
                 keep &= xs >= fit.x_min
             if fit.x_max is not None:
                 keep &= xs <= fit.x_max
-            residual = y.values[keep] - self.model(fit)(xs[keep], *fit.values())
+            residual = y.values[keep] - self.model(fit)(xs[keep] - fit.x_origin, *fit.values())
             sigma = table.sigma(y) if fit.use_sigma_y else None
             out = Series(xs[keep], residual, None, None if sigma is None else sigma[keep])
         else:
@@ -118,6 +118,7 @@ class Source:
                 return None
             model = self.model(fit)
             p = fit.values()
+            x = x - fit.x_origin
             if len(p) != len(model.parameters):
                 return None
             y = model(x, *p)
@@ -155,7 +156,7 @@ class Source:
     def axis_name(self, trace: Trace, which: str) -> tuple[str, str]:
         """What a trace puts on the "x" or "y" axis: name and unit."""
         def of(column):
-            return (escape(column.name), column.unit) if column else ("", "")
+            return (escape(column.name), column.unit or ("h:min:s" if column.display == "time" else "")) if column else ("", "")
 
         if trace.kind == "image":
             m = self.matrix(trace)
@@ -171,6 +172,19 @@ class Source:
             return of(x) if x else (self.translate("Row"), "")
         name, unit = of(table.find(owner.y))
         return (self.translate("Residuals"), unit) if trace.kind == "residuals" else (name, unit)
+
+    def axis_kind(self, traces: list[Trace], which: str) -> str:
+        """ "date" or "time" if everything measured on an axis is of that kind, else "number"."""
+        kinds = set()
+        for trace in traces:
+            owner = trace if trace.kind == "xy" else self.fit(trace)
+            table = self.project.get(owner.table) if owner else None
+            if trace.kind == "image" or trace.kind == "residuals" and which == "y":
+                return "number"
+            if table is not None:
+                column = table.find(owner.x if which == "x" else owner.y)
+                kinds.add(column.display if column else "number")
+        return kinds.pop() if len(kinds) == 1 else "number"
 
     def axis_label(self, traces: list[Trace], which: str) -> str:
         """Automatic label of an axis shared by some traces.

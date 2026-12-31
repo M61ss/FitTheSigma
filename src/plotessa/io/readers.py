@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import datetime
 import io
 import re
 from dataclasses import dataclass, field
@@ -10,13 +11,17 @@ from pathlib import Path
 
 import numpy as np
 
+from plotessa.core import times
 from plotessa.core.errors import PlotessaError
 from plotessa.core.numbers import parse_number
 
 
 @dataclass
 class Loaded:
-    """A table (``columns`` as name, unit, values) or a matrix (``matrix``)."""
+    """A table (``columns`` as name, unit, values) or a matrix (``matrix``).
+
+    Dates and durations are datetime64 and timedelta64 arrays.
+    """
 
     name: str
     columns: list[tuple[str, str, np.ndarray]] = field(default_factory=list)
@@ -76,7 +81,7 @@ class TextFormat:
 _NUMBER = re.compile(r"[+-]?(\d+([.,]\d*)?|[.,]\d+)([eEdD][+-]?\d+)?$")
 _NAME_UNIT = re.compile(r"^(.*\S)\s*[\[(]([^\[\]()]*)[\])]$")
 _SLASH_UNIT = re.compile(r"^(\S+)\s*/\s*([A-Za-zµμΩ°%][\w°²³/·^-]*)$")
-_MISSING = {"", "nan", "na", "n/a", "-", "--", "null", "none", "inf", "-inf"}
+MISSING = {"", "nan", "na", "n/a", "-", "--", "null", "none", "inf", "-inf"}
 
 
 def decode(data: bytes) -> tuple[str, str]:
@@ -102,6 +107,18 @@ def _is_number(cell: str) -> bool:
     return bool(_NUMBER.match(cell.replace("−", "-")))
 
 
+def _is_value(cell: str) -> bool:
+    return _is_number(cell) or times.looks_like_time(cell)
+
+
+def _mostly_values(filled: list, is_number, is_value) -> bool:
+    """True for a row of data. Dates count only in rows that begin with a value: "Date;2026-01-31" is a remark."""
+    if not filled:
+        return False
+    test = is_value if is_value(filled[0]) else is_number
+    return sum(map(test, filled)) >= max(1, len(filled) / 2)
+
+
 def detect(text: str) -> TextFormat:
     """Guess delimiter, decimal separator and header from the beginning of a file."""
     lines = text.splitlines()[:400]
@@ -117,7 +134,7 @@ def detect(text: str) -> TextFormat:
             continue
         regular = widths.count(common) / len(widths)
         cells = [c for r in rows if len(r) == common for c in r if c]
-        numeric = sum(map(_is_number, cells)) / max(len(cells), 1)
+        numeric = sum(map(_is_value, cells)) / max(len(cells), 1)
         score = regular * (0.2 + numeric)
         if delimiter == ",":  # "1,5<tab>2,5" and "1,5;2,5" use the comma as decimal separator
             score *= 0.95
@@ -134,8 +151,8 @@ def detect(text: str) -> TextFormat:
     width = max(set(lengths[-200:]), key=lengths[-200:].count)
 
     def is_data(row):
-        filled = [c for c in row if c.lower() not in _MISSING]
-        return bool(filled) and sum(map(_is_number, filled)) >= max(1, len(filled) / 2) and len(row) >= width / 2
+        filled = [c for c in row if c.lower() not in MISSING]
+        return _mostly_values(filled, _is_number, _is_value) and len(row) >= width / 2
 
     # A line such as "Run 12" looks like data too: prefer a row that is followed by another row of data.
     filled = [i for i, line in enumerate(lines) if line.strip()]
@@ -219,10 +236,13 @@ def _fast_numeric(body: list[str], fmt: TextFormat) -> list[np.ndarray] | None:
 
 
 def _convert(cells: list[str], decimal: str) -> np.ndarray:
+    if found := times.read_column(cells, MISSING):
+        whole = np.array([np.iinfo(np.int64).min if np.isnan(v) else round(v * 1e6) for v in found[1]], np.int64)
+        return whole.view("M8[us]" if found[0] == "date" else "m8[us]")
     values = np.full(len(cells), np.nan)
     bad = filled = 0
     for i, cell in enumerate(cells):
-        if cell.lower() in _MISSING:
+        if cell.lower() in MISSING:
             continue
         filled += 1
         plain = cell.replace(".", "").replace(",", ".") if decimal == "," and "," in cell else cell
@@ -281,8 +301,16 @@ def read_excel(path: Path) -> list[Loaded]:
             def number(c):
                 return isinstance(c, (int, float)) and not isinstance(c, bool)
 
+            def value(c):
+                return number(c) or isinstance(c, (datetime.date, datetime.time, datetime.timedelta))
+
+            def text(c):
+                if isinstance(c, datetime.timedelta):
+                    return times.format_duration(c.total_seconds())
+                return "" if c is None else repr(float(c)) if number(c) else str(c)
+
             first = next((i for i, r in enumerate(rows)
-                          if sum(map(number, r)) >= max(1, sum(c is not None for c in r) / 2)), 1)
+                          if _mostly_values([c for c in r if c is not None], number, value)), 1)
             names = rows[first - 1] if 0 < first <= len(rows) else []
             columns, taken = [], set()
             for i in range(width):
@@ -291,7 +319,7 @@ def read_excel(path: Path) -> list[Loaded]:
                     default_name(i), "")
                 if all(c is None for c in cells) and not (i < len(names) and names[i] is not None):
                     continue
-                values = _convert(["" if c is None else repr(float(c)) if number(c) else str(c) for c in cells], ".")
+                values = _convert([text(c) for c in cells], ".")
                 columns.append((clean_name(label, taken), unit, values))
             if columns and len(columns[0][2]):
                 out.append(Loaded(sheet.title if len(book.worksheets) > 1 else path.stem, columns))
@@ -307,6 +335,8 @@ def from_array(name: str, array: np.ndarray, matrix_from: int = 12) -> Loaded | 
         if array.ndim != 1:
             return None
         return Loaded(name, [("Real", "", array.real.astype(float)), ("Imaginary", "", array.imag.astype(float))])
+    if array.dtype.kind in "mM" and array.ndim == 1:
+        return Loaded(name, [(name, "", array)])
     if array.dtype.kind in "SUO" and array.ndim == 1:
         text = [v.decode("utf-8", "replace") if isinstance(v, bytes) else str(v) for v in array]
         return Loaded(name, [(name, "", np.array(text, dtype=object))])

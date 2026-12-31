@@ -90,6 +90,10 @@ class TablePage(Page):
         self.decimals = Choice([(-1, tr("Automatic")), *((i, str(i)) for i in range(11))])
         self.decimals.chosen.connect(lambda v: self._set(decimals=v))
         s.row(tr("Decimals"), self.decimals)
+        self.display = Choice(translated((("number", "Number"), ("date", "Date and time"), ("time", "Hours:minutes:seconds"))))
+        self.display.setToolTip(tr("Dates and times are seconds: in formulas, t - min(t) is the time from the start"))
+        self.display.chosen.connect(lambda v: self._set(display=v))
+        s.row(tr("Show as"), self.display)
         self.comment = TextEdit()
         self.comment.committed.connect(lambda v: self._set(comment=v))
         s.row(tr("Comment"), self.comment)
@@ -159,6 +163,7 @@ class TablePage(Page):
         self.error.setText(tr(column.error))
         self.error.setVisible(bool(column.error))
         self.decimals.set_value(column.decimals)
+        self.display.set_value(column.display)
         self.comment.set_text(column.comment)
         u = column.uncertainty
         self.kind.set_value(u.kind)
@@ -209,8 +214,10 @@ class AxisForm(QWidget):
         if graph:
             self.page.ctx.do(self.page.session.axis, graph.name, self.which, self.page.axis_panel(self.which), **settings)
 
-    def refresh(self, axis) -> None:
+    def refresh(self, axis, kind: str) -> None:
         self.label.set_text(axis.label)
+        for w in (self.min, self.max):
+            w.set_kind(kind)
         self.min.set_value(axis.min)
         self.max.set_value(axis.max)
         self.scale.set_value(axis.scale)
@@ -498,7 +505,9 @@ class GraphPage(Page):
             for key, w in self.checks.items():
                 w.set_value(getattr(trace, key))
         for which, form in self.axis_forms.items():
-            form.refresh(graph.panels[self.axis_panel(which)].axis(which))
+            owner = graph.panels[self.axis_panel(which)]
+            shown = [t for t in owner.traces if which == "x" or t.axis == which]
+            form.refresh(owner.axis(which), source.axis_kind(shown, "x" if which == "x" else "y"))
         self.axes.setTabVisible(2, any(t.axis == "right" for t in panel.traces))
         self.title.set_text(panel.title)
         self.legend.set_value(panel.legend)

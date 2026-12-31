@@ -38,6 +38,7 @@ class DataPicker(QWidget):
         form.addRow(tr("Range of x"), row)
         self.set_second(False)
         self.table.chosen.connect(self._table_chosen)
+        self.x.chosen.connect(lambda _: self._set_kind())
         for w in (self.x, self.y, self.second):
             w.chosen.connect(lambda _: self.changed.emit())
         for w in (self.low, self.high):
@@ -47,10 +48,20 @@ class DataPicker(QWidget):
     def set_second(self, visible: bool) -> None:
         self.form.setRowVisible(self.second, visible)
 
+    def x_column(self):
+        table = self.current_table()
+        return table.find(self.x.currentData()) if table and self.x.currentData() else None
+
     def _range_changed(self) -> None:
+        self._set_kind()
         self.low.set_value(self.ctx.x_range[0])
         self.high.set_value(self.ctx.x_range[1])
         self.changed.emit()
+
+    def _set_kind(self) -> None:
+        column = self.x_column()
+        for w in (self.low, self.high):
+            w.set_kind(column.display if column else "number")
 
     def current_table(self) -> Table | None:
         return next((t for t in self.ctx.project.tables if t.id == self.table.currentData()), None)
@@ -107,6 +118,7 @@ class DataPicker(QWidget):
                 self.y.set_value(chosen[0])
         else:
             self._fill_columns()
+        self._set_kind()
 
     def names(self) -> tuple[str, str | None, str] | None:
         table = self.current_table()

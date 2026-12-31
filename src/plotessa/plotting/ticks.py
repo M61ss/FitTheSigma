@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 import numpy as np
+
+from plotessa.core.times import EPOCH, format_duration, to_datetime
 
 
 @dataclass
@@ -22,6 +25,7 @@ class Scale:
     high: float
     log: bool = False
     reversed: bool = False
+    kind: str = "number"  # number | date | time
 
     def __post_init__(self):
         if self.log:
@@ -60,7 +64,7 @@ def automatic_limits(low: float | None, high: float | None, log: bool, pad: bool
     return low - margin, high + margin
 
 
-def make_scale(axis, low: float | None, high: float | None, pad: bool = True) -> Scale:
+def make_scale(axis, low: float | None, high: float | None, pad: bool = True, kind: str = "number") -> Scale:
     """Combine the limits set by the user with those of the data."""
     log = axis.scale == "log"
     auto = automatic_limits(low, high, log, pad)
@@ -73,7 +77,7 @@ def make_scale(axis, low: float | None, high: float | None, pad: bool = True) ->
         a, b = automatic_limits(a, a, log)
     if log and b / a < 1 + 1e-9:
         a, b = a / 3, a * 3
-    return Scale(a, b, log, flipped)
+    return Scale(a, b, log, flipped, kind)
 
 
 def nice_step(raw: float) -> tuple[float, int]:
@@ -90,6 +94,8 @@ def ticks(scale: Scale, target: int) -> tuple[list[Tick], list[float], int]:
     target = max(2, target)
     if scale.log:
         return (*_log_ticks(scale, target), 0)
+    if scale.kind != "number" and scale.high - scale.low > 0.01:
+        return (*_time_ticks(scale, target), 0)
     raw = (scale.high - scale.low) / target
     while True:  # an axis with a single label cannot be read
         step, minor = nice_step(raw)
@@ -118,6 +124,83 @@ def ticks(scale: Scale, target: int) -> tuple[list[Tick], list[float], int]:
             text = text.lstrip("-")
         out.append(Tick(v, text.replace("-", "−")))
     return out, minors, power
+
+
+# Steps that suit a clock, in seconds, and how many minor intervals each takes.
+_CLOCK_STEPS = ((1, 5), (2, 4), (5, 5), (10, 5), (15, 3), (30, 3), (60, 6), (120, 4), (300, 5), (600, 5), (900, 3), (1800, 3),
+                (3600, 6), (7200, 4), (10800, 3), (21600, 6), (43200, 4), (86400, 4))
+_YEAR = 365.2425 * 86400
+_YEAR_STEPS = ((1, 4), (2, 2), (5, 5), (10, 5), (20, 4), (50, 5), (100, 5), (200, 4), (500, 5), (1000, 5), (5000, 5))
+
+
+def _time_ticks(scale: Scale, target: int) -> tuple[list[Tick], list[float]]:
+    """Ticks at whole seconds, minutes, hours, days, months or years."""
+    raw = (scale.high - scale.low) / target
+    date = scale.kind == "date"
+    if date and raw > 20 * 86400:
+        return _calendar_ticks(scale, raw)
+    if raw < 1:
+        step, minor = nice_step(raw)
+    elif raw > 86400:  # days, weeks and so on; long durations count in days too
+        days, minor = next(((d, m) for d, m in ((2, 2), (7, 7), (14, 2), (28, 4)) if raw <= d * 86400), (0, 5))
+        step = days * 86400.0
+        if not date or not days:
+            days, minor = nice_step(raw / 86400)
+            step = math.ceil(days) * 86400.0
+    else:
+        step, minor = next((s, m) for s, m in _CLOCK_STEPS if raw <= s)
+    start = 4 * 86400 if date and step % (7 * 86400) == 0 else 0  # weeks begin on Monday; 1970 began on a Thursday
+    places = len(f"{step:.9f}".rstrip("0").partition(".")[2])
+
+    def multiples(size):
+        first, last = math.ceil((scale.low - start) / size - 1e-9), math.floor((scale.high - start) / size + 1e-9)
+        return range(first, last + 1)
+
+    out, day = [], None
+    for k in multiples(step):
+        value = start + k * step
+        if not date:
+            out.append(Tick(value, format_duration(value, places).replace("-", "−")))
+            continue
+        moment = to_datetime(value)
+        if step >= 86400:
+            text = moment.date().isoformat()
+        else:  # the hour, and below it the day when it changes
+            text = moment.strftime("%H:%M" if step >= 60 else "%H:%M:%S")
+            if places:
+                text += f"{moment.microsecond / 1e6:.{places}f}"[1:]
+            if moment.date() != day:
+                day = moment.date()
+                text += f"\n{day.isoformat()}"
+        out.append(Tick(value, text))
+    small = step / minor
+    return out, [start + k * small for k in multiples(small) if k % minor]
+
+
+def _calendar_ticks(scale: Scale, raw: float) -> tuple[list[Tick], list[float]]:
+    """Ticks on the first of the month, or of the year."""
+    month = _YEAR / 12
+    if raw > 6 * month:
+        years, minor = next(((y, m) for y, m in _YEAR_STEPS if raw <= y * _YEAR * 1.001), _YEAR_STEPS[-1])
+        size, small = 12 * years, 12 * years // minor
+    else:
+        size, small = next(m for m in (1, 2, 3, 6) if raw <= m * month * 1.001), 1
+
+    def firsts(step: int) -> list[float]:
+        low, high = to_datetime(scale.low), to_datetime(scale.high)
+        k = (low.year * 12 + low.month - 1) // step * step
+        out = []
+        while k <= high.year * 12 + high.month - 1 and k // 12 <= 9999:
+            if k >= 12:
+                value = (datetime(k // 12, k % 12 + 1, 1) - EPOCH) / timedelta(seconds=1)
+                if scale.low <= value <= scale.high:
+                    out.append(value)
+            k += step
+        return out
+
+    major = firsts(size)
+    ticks_ = [Tick(v, to_datetime(v).strftime("%Y" if size % 12 == 0 else "%Y-%m")) for v in major]
+    return ticks_, [v for v in firsts(small) if v not in set(major)]
 
 
 def _power_label(k: int) -> str:

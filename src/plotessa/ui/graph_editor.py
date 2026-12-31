@@ -9,6 +9,7 @@ from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QButtonGroup, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
 
+from plotessa.core import times
 from plotessa.core.model import Graph, Trace
 from plotessa.core.numbers import format_number
 from plotessa.i18n import tr
@@ -460,18 +461,25 @@ class FigureView(QWidget):
                 y = (float(s.y[row]) - trace.offset) / trace.factor  # the value measured, wherever it is drawn
                 sx = f" ± {format_number(float(s.sx[row]), 2)}" if s.sx is not None else ""
                 sy = f" ± {format_number(float(s.sy[row]) / abs(trace.factor), 2)}" if s.sy is not None else ""
+                scale = g.right if trace.axis == "right" and g.right else g.left
                 text = tr("{name}, row {row}:  x = {x}   y = {y}", name=markup.plain(self.ctx.session.source.label(trace)),
-                          row=row + 1, x=format_number(float(s.x[row]), 7) + sx, y=format_number(y, 7) + sy)
+                          row=row + 1, x=self._value(float(s.x[row]), g.x, 7) + sx, y=self._value(y, scale, 7) + sy)
                 self._hover = (hit[3], text)
             else:
                 x, y = g.to_data(unit)
-                text = f"x = {format_number(x, 6)}   y = {format_number(y, 6)}"
+                text = f"x = {self._value(x, g.x, 6)}   y = {self._value(y, g.left, 6)}"
             self.hovered.emit(text)
         else:
             self.hovered.emit("")
         if before != self._hover:
             self.update()
         self._update_cursor(position)
+
+    @staticmethod
+    def _value(value: float, scale, digits: int) -> str:
+        if scale.kind == "number":
+            return format_number(value, digits)
+        return times.write(value, scale.kind, 0 if scale.high - scale.low > 60 else 3)
 
     def _update_cursor(self, position: QPointF | None = None) -> None:
         edges = self._range_edges()

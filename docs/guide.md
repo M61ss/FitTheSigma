@@ -65,6 +65,15 @@ where(t > 5, V, 0)
 
 The column updates when its data change.
 
+### Dates and times
+
+Dates (`31/12/2026 14:05`, `2026-12-31T14:05:00`) and times (`1:30:00`) are recognised in files and when you type them in
+an empty column. If 03/04 can be read in two ways, look at the first dates after importing. **Properties > Show as**
+changes how a column is shown, and also reads a column of text.
+
+Underneath they are seconds, so formulas work: `t - min(t)` is the time from the start. In fits on dates, x is counted
+in seconds from the first date of the column, which is written under the result.
+
 ## Uncertainties
 
 Select a column and open **Properties > Uncertainty**. It can be the same for all values, a percentage, taken from
