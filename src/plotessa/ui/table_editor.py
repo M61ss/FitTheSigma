@@ -299,12 +299,20 @@ class TableEditor(QWidget):
 
     def plot(self, style: str = "points") -> None:
         """First selected column against the others; the whole table if nothing useful is selected."""
-        chosen = [c for c in self.selected_columns() if not self.table.columns[c].is_text]
-        if len(chosen) < 2:
-            sources = {c.uncertainty.column for c in self.table.columns}
-            numeric = [i for i, c in enumerate(self.table.columns) if not c.is_text and c.id not in sources]
+        columns = self.table.columns
+        sources = {c.uncertainty.column for c in columns}
+        numeric = [i for i, c in enumerate(columns) if not c.is_text and c.id not in sources]
+        chosen = [c for c in self.selected_columns() if not columns[c].is_text]
+        # Names go along x if they were chosen, or if a single column of numbers stands beside them.
+        words = [c for c in self.selected_columns() if columns[c].is_text] or (
+            [0] if len(numeric) == 1 and columns[0].is_text else [])
+        if words and numeric:
+            chosen = [words[0], *(chosen or numeric)]
+        elif style == "box":
+            chosen = [None, *(chosen or numeric)] if numeric else []
+        elif len(chosen) < 2:
             chosen = numeric[:1] + [c for c in chosen if c != numeric[0]] if chosen and numeric else numeric
-        names = [self.table.columns[c].name for c in chosen]
+        names = [None if c is None else columns[c].name for c in chosen]
         if not names:
             self.ctx.message.emit(tr("There are no numbers to plot yet"), "error")
             return
@@ -363,7 +371,7 @@ class TableEditor(QWidget):
         menu = QMenu(self)
         plot = menu.addMenu(icons.icon("graph"), tr("Plot"))
         for style, text in (("points", "Points"), ("line", "Line"), ("both", "Points and line"), ("bars", "Bars"),
-                            ("step", "Steps")):
+                            ("step", "Steps"), ("box", "Box plot")):
             plot.addAction(tr(text), lambda s=style: self.plot(s))
         menu.addSeparator()
         menu.addAction(tr("Sort ascending"), lambda: self.ctx.do(session.sort, table.name, clicked))

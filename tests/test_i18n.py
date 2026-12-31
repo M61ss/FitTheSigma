@@ -8,8 +8,10 @@ import pytest
 import plotessa
 from plotessa import i18n
 from plotessa.analysis import models
+from plotessa.analysis.matrices import GRID_METHODS, MATRIX_OPERATIONS
 from plotessa.analysis.operations import OPERATIONS, Data
 from plotessa.examples import EXAMPLES
+from plotessa.io.readers import split_unit
 
 ROOT = Path(plotessa.__file__).parent
 # Identical in Italian, or not words.
@@ -93,10 +95,15 @@ def texts_in_catalogues() -> set[str]:
     found |= {v[0] for v in models.PEAK_SHAPES.values()}
     x = np.arange(0, 20, 0.02)
     data = Data(x, np.sin(x) + 0.1 * np.random.default_rng(0).normal(size=len(x)), "x", "y", "s", "V", np.ones(len(x)), np.cos(x), "z")
-    for op in OPERATIONS.values():
-        found |= {op.label, op.group, op.help} | {t for p in op.params for t in (p.label, p.help)}
+    for op in [*OPERATIONS.values(), *MATRIX_OPERATIONS.values()]:
+        found |= {op.label, op.help} | {t for p in op.params for t in (p.label, p.help)}
         found |= {t for p in op.params for _, t in p.choices}
+    found |= {t for _, t in GRID_METHODS}
+    for op in OPERATIONS.values():
+        found.add(op.group)
         out = op.run(data)
+        if out.matrix:
+            found |= {split_unit(v)[0] for v in (out.matrix.y_label, out.matrix.z_label)}
         found |= set(out.numbers) | {name for name, _, _ in out.columns if name not in ("x", "y")}
     found |= {t for _, t, _ in browser.GROUPS} | {t for _, t in dialogs.STYLE_NAMES} | set(widgets._COLOR_NAMES.values())
     found |= {t for group in dialogs.FILE_TYPES.values() for _, t in group}

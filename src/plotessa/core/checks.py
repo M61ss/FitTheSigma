@@ -53,6 +53,8 @@ def damaged(item) -> str:
     parts = [item]
     if isinstance(item, Table):
         parts += item.columns
+        if any(c.is_text and not set(map(type, c.values.ravel().tolist())) <= {str} for c in item.columns):
+            return "values"
     elif isinstance(item, Graph):
         if not item.panels or any(not (0 <= p.row < item.rows and 0 <= p.column < item.columns) for p in item.panels):
             return "panels"

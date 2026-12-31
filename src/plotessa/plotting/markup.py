@@ -90,7 +90,12 @@ def escape(name: str) -> str:
         return f"\\{base}_{{{sub}}}" if base in GREEK else f"{base}_{{{sub}}}"
     if name in GREEK:
         return "\\" + name
-    return re.sub(r"([_^*{}])", r"\\\1", name.replace("\\", "\\\\"))
+    return literal(name)
+
+
+def literal(text: str) -> str:
+    """Markup that shows ``text`` as it is."""
+    return re.sub(r"([_^*{}])", r"\\\1", text.replace("\\", "\\\\"))
 
 
 _RAISED = str.maketrans("0123456789+-n", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿ")

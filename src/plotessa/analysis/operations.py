@@ -20,11 +20,25 @@ class Param:
     name: str
     label: str
     default: object
-    kind: str = "float"  # float | int | choice | bool
+    kind: str = "float"  # float | int | choice | bool | text
     choices: tuple[tuple[str, str], ...] = ()
     min: float | None = None
     max: float | None = None
     help: str = ""
+
+
+@dataclass
+class Grid:
+    """Values on a regular grid, as in ``core.model.Matrix``."""
+
+    values: np.ndarray
+    x0: float = 0.0
+    dx: float = 1.0
+    y0: float = 0.0
+    dy: float = 1.0
+    x_label: str = "x"
+    y_label: str = "y"
+    z_label: str = ""
 
 
 @dataclass
@@ -34,6 +48,7 @@ class Output:
     columns: list[tuple[str, str, np.ndarray]] = field(default_factory=list)
     numbers: dict[str, object] = field(default_factory=dict)
     plot: str = ""  # line | bars | points: how to draw the second column against the first
+    matrix: Grid | None = None
     table: str = ""  # set by the session: where the columns went, and their graph
     graph: str = ""
 
@@ -53,6 +68,28 @@ class Data:
     second_name: str = ""
 
 
+def checked(label: str, params: tuple[Param, ...], values: dict) -> dict:
+    """The options of an operation: those given, checked, and the defaults of the others."""
+    unknown = values.keys() - {p.name for p in params}
+    if unknown:
+        raise PlotessaError(f'"{label}" has no option "{sorted(unknown)[0]}"')
+    settings = {}
+    for p in params:
+        value = values.get(p.name, p.default)
+        if p.kind in ("int", "float") and (value is not None or p.default is not None):
+            try:
+                value = (int if p.kind == "int" else float)(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise PlotessaError(f"{p.label}: a number is needed") from exc
+        if p.kind == "choice" and value not in [c[0] for c in p.choices]:
+            raise PlotessaError(f"{p.label}: choose one of {', '.join(c[0] for c in p.choices)}")
+        if value is not None and p.kind in ("int", "float"):
+            if value != value or (p.min is not None and value < p.min) or (p.max is not None and value > p.max):
+                raise PlotessaError(f"{p.label}: {value:g} is out of range")
+        settings[p.name] = value
+    return settings
+
+
 @dataclass(frozen=True)
 class Operation:
     key: str
@@ -64,22 +101,7 @@ class Operation:
     help: str = ""
 
     def run(self, data: Data, **values) -> Output:
-        unknown = values.keys() - {p.name for p in self.params}
-        if unknown:
-            raise PlotessaError(f'"{self.label}" has no option "{sorted(unknown)[0]}"')
-        settings = {}
-        for p in self.params:
-            value = values.get(p.name, p.default)
-            if p.kind == "int":
-                value = int(value)
-            elif p.kind == "float" and value is not None:
-                value = float(value)
-            if p.kind == "choice" and value not in [c[0] for c in p.choices]:
-                raise PlotessaError(f"{p.label}: choose one of {', '.join(c[0] for c in p.choices)}")
-            if value is not None and p.kind in ("int", "float"):
-                if (p.min is not None and value < p.min) or (p.max is not None and value > p.max):
-                    raise PlotessaError(f"{p.label}: {value:g} is out of range")
-            settings[p.name] = value
+        settings = checked(self.label, self.params, values)
         if self.needs_second and data.second is None:
             raise PlotessaError(f'"{self.label}" needs a second column')
         if len(data.y) < 2:
@@ -104,6 +126,14 @@ def times(a: str, b: str) -> str:
 
 def per(a: str, b: str) -> str:
     return f"{a or '1'}/{b}" if b else a
+
+
+def with_unit(name: str, unit: str) -> str:
+    return f"{name} ({unit})" if unit else name
+
+
+def frequency_unit(x_unit: str) -> str:
+    return {"s": "Hz", "ms": "kHz", "µs": "MHz", "us": "MHz", "ns": "GHz"}.get(x_unit, per("", x_unit))
 
 
 def spacing(x: np.ndarray, tolerance: float = 0.01) -> float:
@@ -199,7 +229,7 @@ def fft(d, output, window, remove_mean):
     amplitude[0] /= 2
     if len(y) % 2 == 0:
         amplitude[-1] /= 2
-    funit = {"s": "Hz", "ms": "kHz", "µs": "MHz", "us": "MHz", "ns": "GHz"}.get(d.x_unit, per("", d.x_unit))
+    funit = frequency_unit(d.x_unit)
     skip = 1 if remove_mean else 0
     numbers = {"Main frequency": float(frequency[skip + int(np.argmax(amplitude[skip:]))])}
     columns = [("Frequency", funit, frequency)]
@@ -226,6 +256,88 @@ def correlate(d):
     lag = scipy.signal.correlation_lags(len(b), len(a)) * step
     return Output([("Delay", d.x_unit, lag), ("Correlation", "", c)],
                   {"Delay at maximum": float(lag[int(np.argmax(c))]), "Maximum": float(c.max())}, "line")
+
+
+@operation("welch", "Averaged spectrum (Welch)", "Signal",
+           Param("segment", "Points per segment (0 = automatic)", 0, "int", min=0),
+           Param("window", "Window", "hann", "choice",
+                 (("none", "None"), ("hann", "Hann"), ("hamming", "Hamming"), ("blackman", "Blackman"))),
+           help="Power density averaged over half-overlapping pieces of the signal: less detail than the Fourier "
+                "transform, much less noise.")
+def welch(d, segment, window):
+    x, y = ascending(d)
+    step = spacing(x)
+    size = min(segment or max(len(y) // 8, 16), len(y))
+    if size < 4:
+        raise PlotessaError("The segments are too short")
+    frequency, density = scipy.signal.welch(y, 1 / step, "boxcar" if window == "none" else window, size)
+    funit = frequency_unit(d.x_unit)
+    return Output([("Frequency", funit, frequency), ("Power density", per(f"{d.y_unit}²" if d.y_unit else "", funit), density)],
+                  {"Main frequency": float(frequency[1 + int(np.argmax(density[1:]))]),
+                   "Segments": 1 + (len(y) - size) // (size - size // 2), "Resolution": float(1 / (size * step))}, "line")
+
+
+@operation("autocorrelation", "Autocorrelation", "Signal",
+           help="How much a signal looks like itself after a delay. A hidden period shows up as a peak.")
+def autocorrelation(d):
+    x, y = ascending(d)
+    step = spacing(x)
+    y = y - y.mean()
+    total = float(np.sum(y * y))
+    if not total:
+        raise PlotessaError("All values are equal")
+    c = scipy.signal.correlate(y, y, "full")[len(y) - 1 :] / total
+    limit = float(1.96 / np.sqrt(len(y)))
+    numbers = {"95% limit for noise": limit}
+    below = np.flatnonzero(c < 0)
+    if len(below) and len(found := scipy.signal.find_peaks(c[below[0] :])[0]):
+        best = below[0] + found[int(np.argmax(c[below[0] + found]))]
+        if c[best] > limit:
+            numbers |= {"Period": float(best * step), "Correlation at the period": float(c[best])}
+    return Output([("Delay", d.x_unit, np.arange(len(y)) * step), ("Correlation", "", c)], numbers, "line")
+
+
+@operation("envelope", "Envelope", "Signal",
+           help="Amplitude, phase and frequency of an oscillation at every moment (Hilbert transform). "
+                "Best with a single oscillation: filter the signal first.")
+def envelope(d):
+    x, y = ascending(d)
+    step = spacing(x)
+    if len(y) < 8:
+        raise PlotessaError("There are not enough points for this operation")
+    analytic = scipy.signal.hilbert(y - y.mean())
+    phase = np.unwrap(np.angle(analytic))
+    frequency = np.gradient(phase, step) / (2 * np.pi)
+    size = np.abs(analytic)
+    middle = slice(len(y) // 10, len(y) - len(y) // 10)  # the ends are less precise
+    return Output([(d.x_name, d.x_unit, x), ("Envelope", d.y_unit, size), ("Phase", "rad", phase),
+                   ("Frequency", frequency_unit(d.x_unit), frequency)],
+                  {"Mean amplitude": float(size[middle].mean()), "Mean frequency": float(np.mean(frequency[middle]))}, "line")
+
+
+@operation("spectrogram", "Spectrogram", "Signal",
+           Param("segment", "Points per segment (0 = automatic)", 0, "int", min=0),
+           Param("overlap", "Overlap (%)", 75.0, min=0, max=95),
+           Param("decibel", "In decibels", True, "bool"),
+           help="How the spectrum changes with time, as an image.")
+def spectrogram(d, segment, overlap, decibel):
+    x, y = ascending(d)
+    step = spacing(x)
+    size = min(segment or int(np.clip(2 * np.sqrt(len(y)), 16, 4096)), len(y))
+    if size < 4:
+        raise PlotessaError("The segments are too short")
+    shift = max(size - int(size * overlap / 100), 1)
+    if (len(y) // shift + 1) * (size // 2 + 1) > 50_000_000:
+        raise PlotessaError("The image would be too large. Use longer segments or less overlap.")
+    frequency, when, density = scipy.signal.spectrogram(y, 1 / step, "hann", size, size - shift)
+    funit = frequency_unit(d.x_unit)
+    unit = per(f"{d.y_unit}²" if d.y_unit else "", funit)
+    if decibel:
+        density = 10 * np.log10(np.maximum(density, density.max() * 1e-12 or 1e-300))
+        unit = f"dB, {unit}" if unit else "dB"
+    return Output(matrix=Grid(density, float(x[0] + when[0]), shift * step, 0.0, float(frequency[1]),
+                              with_unit(d.x_name, d.x_unit), with_unit("Frequency", funit), with_unit("Power density", unit)),
+                  numbers={"Resolution": float(frequency[1])})
 
 
 # --- calculus -------------------------------------------------------------------------

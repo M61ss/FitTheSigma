@@ -9,7 +9,6 @@ from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QButtonGroup, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
 
-from plotessa.core import times
 from plotessa.core.model import Graph, Trace
 from plotessa.core.numbers import format_number
 from plotessa.i18n import tr
@@ -17,7 +16,8 @@ from plotessa.plotting import markup
 from plotessa.plotting.figure import Figure, PanelGeometry, polygon, size
 from plotessa.ui import icons, theme
 from plotessa.ui.context import Context
-from plotessa.ui.widgets import popup, tool
+from plotessa.ui.cursors import Cursors, write
+from plotessa.ui.widgets import button, label, popup, tool
 
 MARGIN = 22
 
@@ -27,11 +27,15 @@ class FigureView(QWidget):
 
     hovered = Signal(str)
     edit_requested = Signal(str)  # section of the properties panel to show
+    measured = Signal()  # the cursors moved
 
     def __init__(self, ctx: Context, graph_id: str):
         super().__init__()
         self.ctx, self.graph_id = ctx, graph_id
-        self.mode = "pan"  # pan | zoom | range | exclude
+        self.mode = "pan"  # pan | zoom | range | exclude | cursors | profile
+        self.cursors = Cursors(ctx.session.source)
+        self.profile: tuple[str, tuple[float, float], tuple[float, float]] | None = None  # panel id and ends, in data units
+        self.profile_table = ""  # id of the table with the last profile, used again by the next
         self.geometry_list: list[PanelGeometry] = []
         self._cache: QPixmap | None = None
         self._drag: dict | None = None
@@ -123,6 +127,8 @@ class FigureView(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         self._paint_preview(painter)
         self._paint_range(painter)
+        self._paint_profile(painter)
+        self._paint_cursors(painter)
         accent = QColor(t.accent)
         if len(self.geometry_list) > 1 and 0 <= self.ctx.panel < len(self.geometry_list) and self._is_active():
             painter.setPen(QPen(accent, 1.5))
@@ -188,6 +194,59 @@ class FigureView(QWidget):
             painter.drawLine(QLineF(x, plot.top(), x, plot.bottom()))
             painter.fillRect(QRectF(x - 3, plot.center().y() - 11, 6, 22), QColor(theme.current.accent))
 
+    def _paint_profile(self, painter) -> None:
+        g = next((g for g in self.geometry_list if self.profile and g.panel.id == self.profile[0]), None)
+        if g is None or self.mode != "profile":
+            return
+        a, b = (self._to_widget(*(float(v) for v in g.to_unit(*end))) for end in self.profile[1:])
+        painter.save()
+        painter.setClipRect(self._rect_to_widget(g.plot))
+        for color, width in ((QColor(255, 255, 255, 200), 4.0), (QColor(theme.current.accent), 1.8)):
+            painter.setPen(QPen(color, width))
+            painter.drawLine(a, b)
+        painter.setBrush(QColor(theme.current.accent))
+        painter.setPen(QPen(QColor("white"), 1.2))
+        painter.drawEllipse(a, 4, 4)
+        painter.restore()
+
+    def _cursor_points(self) -> dict[str, tuple[QPointF, QRectF]]:
+        """Where the cursors are on the widget, with the rectangle of their panel."""
+        out = {}
+        for letter, spot in self.cursors.spots(self.graph).items() if self.cursors.marks else ():
+            if spot.panel < len(self.geometry_list):
+                g = self.geometry_list[spot.panel]
+                x, y = (float(v) for v in g.to_unit(spot.x, spot.drawn, spot.trace.axis))
+                if math.isfinite(x):
+                    out[letter] = self._to_widget(x, y if math.isfinite(y) else g.plot.bottom() + 1e4), self._rect_to_widget(g.plot)
+        return out
+
+    def _paint_cursors(self, painter) -> None:
+        accent = QColor(theme.current.accent)
+        for letter, (point, plot) in self._cursor_points().items():
+            if not plot.left() - 1 <= point.x() <= plot.right() + 1:
+                continue
+            active = letter == self.cursors.active and self.mode == "cursors"
+            painter.setPen(QPen(accent, 1.2, Qt.PenStyle.SolidLine if active else Qt.PenStyle.DashLine))
+            painter.drawLine(QLineF(point.x(), plot.top(), point.x(), plot.bottom()))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            if plot.top() <= point.y() <= plot.bottom():
+                painter.setPen(QPen(accent, 2))
+                painter.drawEllipse(point, 5.5, 5.5)
+            badge = QRectF(point.x() - 9, plot.top() - 17, 18, 17)
+            painter.setPen(QPen(accent, 1.2))
+            painter.setBrush(accent if active else QColor(theme.current.panel))
+            painter.drawRoundedRect(badge, 3, 3)
+            painter.setPen(QColor(theme.current.accent_ink) if active else accent)
+            painter.setFont(self.font())
+            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, letter)
+
+    def _cursor_at(self, position: QPointF) -> str | None:
+        """The cursor whose line or letter is under the pointer."""
+        near = {k: abs(position.x() - p.x()) for k, (p, plot) in self._cursor_points().items()
+                if plot.top() - 17 <= position.y() <= plot.bottom()}
+        best = min(near, key=near.get, default=None)
+        return best if best and near[best] < 6 else None
+
     # finding things under the pointer
 
     def nearest(self, position: QPointF, reach: float = 12.0) -> tuple[int, int, int, QPointF, Trace] | None:
@@ -199,7 +258,7 @@ class FigureView(QWidget):
         _, scale = self._page()
         best, best_distance = None, reach / scale
         for k, trace in enumerate(g.panel.traces):
-            if not trace.visible or trace.kind not in ("xy", "residuals"):
+            if not trace.visible or trace.kind not in ("xy", "residuals") or trace.shape == "box":
                 continue
             s = self.ctx.session.source.series(trace)
             if s is None or not len(s.x):
@@ -227,7 +286,7 @@ class FigureView(QWidget):
         _, scale = self._page()
         for k in reversed(range(len(g.panel.traces))):
             trace = g.panel.traces[k]
-            if not trace.visible or trace.kind == "image":
+            if not trace.visible or trace.kind == "image" or trace.shape == "box":
                 continue
             x = np.array([g.to_data(QPointF(unit.x() + d / scale, 0))[0] for d in (-2, 0, 2)])
             if trace.kind in ("fit", "function"):
@@ -251,6 +310,13 @@ class FigureView(QWidget):
         position = event.position()
         unit = self._to_units(position)
         index, g, part = self._locate(unit)
+        held = self._cursor_at(position) if event.button() == Qt.MouseButton.LeftButton and self.mode != "exclude" else None
+        if held:
+            self.ctx.select(item=self.graph_id)
+            self.cursors.active = held
+            self._drag = {"start": position, "part": "", "kind": "cursor", "moved": False, "panel": 0, "geometry": None}
+            self.measured.emit()
+            return
         if g is None:
             return
         self.ctx.select(item=self.graph_id, panel=index)
@@ -275,6 +341,10 @@ class FigureView(QWidget):
                 self._drag["kind"] = "zoom"
             elif self.mode in ("range", "exclude"):
                 self._drag["kind"] = self.mode
+            elif self.mode == "profile" and self._matrix_of(g):
+                self._drag["kind"] = "profile"
+            elif self.mode == "cursors" and self._place_cursor(position, g):
+                self._drag["kind"] = "cursor"
 
     def mouseMoveEvent(self, event):
         if self.graph is None:
@@ -287,6 +357,9 @@ class FigureView(QWidget):
         if not d["moved"] and (position - d["start"]).manhattanLength() < 4:
             return
         d["moved"] = True
+        if d["kind"] == "cursor":
+            self._drag_cursor(position)
+            return
         g: PanelGeometry = d["geometry"]
         plot = self._rect_to_widget(g.plot)
         shift = position - d["start"]
@@ -298,6 +371,13 @@ class FigureView(QWidget):
             self._set_view(d["panel"], g, (-move_x, 1 - move_x), (-move_y, 1 - move_y), d["part"])
         elif d["kind"] == "zoom":
             self._band = QRectF(d["start"], position).normalized().intersected(plot)
+            self.update()
+        elif d["kind"] == "profile":
+            ends = []
+            for p in (d["start"], position):
+                inside = QPointF(min(max(p.x(), plot.left()), plot.right()), min(max(p.y(), plot.top()), plot.bottom()))
+                ends.append(g.to_data(self._to_units(inside)))
+            self.profile = g.panel.id, *ends
             self.update()
         elif d["kind"] == "range":
             a, b = (min(max((p.x() - plot.left()) / plot.width(), 0), 1) for p in (d["start"], position))
@@ -332,6 +412,9 @@ class FigureView(QWidget):
         self._update_cursor()
         if d is None or self.graph is None:
             return
+        if d["kind"] == "cursor":
+            self.update()
+            return
         name, panel, g = self.graph.name, d["panel"], d["geometry"]
         session = self.ctx.session
         if not d["moved"]:
@@ -354,6 +437,8 @@ class FigureView(QWidget):
                                ((plot.bottom() - band.bottom()) / plot.height(), (plot.bottom() - band.top()) / plot.height()),
                                "plot")
             self.update()
+        elif d["kind"] == "profile":
+            self._make_profile(g)
         elif d["kind"] == "legend":
             x, y = g.panel.legend_x, g.panel.legend_y
             self.ctx.do(session.panel, name, panel, legend="custom", legend_x=round(x, 4), legend_y=round(y, 4))
@@ -364,6 +449,95 @@ class FigureView(QWidget):
             self.ctx.do(session.edit_annotation, name, d["index"], panel, x=x, y=y)
         elif d["kind"] == "pan":
             self._settle.start()
+
+    # cursors and profiles
+
+    def _place_cursor(self, position: QPointF, g: PanelGeometry) -> bool:
+        """Put the next cursor on the curve that was clicked, or move the closest one there."""
+        points = self._cursor_points()
+        letter = next((k for k in ("A", "B") if k not in points), None) or min(
+            points, key=lambda k: abs(points[k][0].x() - position.x()))
+        unit = self._to_units(position)
+        hit = self.nearest(position, 8)
+        under = self._curve_under(unit, g) if hit is None else None
+        if hit is None and under is None:
+            hit = self.nearest(position, 40)
+        x = g.to_data(unit)[0]
+        if hit:
+            done = self.cursors.attach(letter, hit[4], x, hit[2])
+        else:  # beside every curve: the one selected, or the first that can take it
+            traces = g.panel.traces
+            order = [under, self.ctx.trace, *range(len(traces))]
+            done = any(self.cursors.attach(letter, traces[k], x) for k in order
+                       if k is not None and k < len(traces) and traces[k].visible)
+        if not done:
+            self.ctx.message.emit(tr("Cursors need a curve or points to stand on"), "error")
+            return False
+        self._cursors_moved()
+        return True
+
+    def _drag_cursor(self, position: QPointF) -> None:
+        spot = self.cursors.spot(self.cursors.active, self.graph)
+        if spot is None or spot.panel >= len(self.geometry_list):
+            return
+        g = self.geometry_list[spot.panel]
+        unit = self._to_units(position)
+        x = float(g.x.value(min(max((unit.x() - g.plot.left()) / g.plot.width(), 0.0), 1.0)))
+        s = self.ctx.session.source.series(spot.trace) if spot.row >= 0 else None
+        row = -1
+        if s is not None and not s.increasing:  # a loop or a cloud: the closest point, not the closest x
+            px, py = g.to_unit(s.x, s.y, spot.trace.axis)
+            away = np.hypot(px - unit.x(), py - unit.y())
+            row = int(np.nanargmin(away)) if np.isfinite(away).any() else -1
+        self.cursors.attach(self.cursors.active, spot.trace, x, row)
+        self._cursors_moved()
+
+    def _cursors_moved(self) -> None:
+        self.measured.emit()
+        self.update()
+
+    def clear_cursors(self) -> None:
+        self.cursors.clear()
+        self._cursors_moved()
+
+    def cursor_range(self) -> tuple[float, float] | None:
+        """x of both cursors, if they can limit a fit."""
+        spots = self.cursors.spots(self.graph) if self.graph else {}
+        if len(spots) < 2 or any(s.panel >= len(self.geometry_list) or self.geometry_list[s.panel].x.kind == "name"
+                                 for s in spots.values()):
+            return None
+        low, high = sorted(s.x for s in spots.values())
+        return (low, high) if high > low else None
+
+    def _matrix_of(self, g: PanelGeometry):
+        trace = next((t for t in reversed(g.panel.traces) if t.kind == "image" and t.visible), None)
+        return self.ctx.session.source.matrix(trace) if trace else None
+
+    def _make_profile(self, g: PanelGeometry) -> None:
+        """The values along the line just drawn. The next line changes the same table and graph."""
+        matrix, project = self._matrix_of(g), self.ctx.project
+        if matrix is None or self.profile is None:
+            return
+        old = project.get(self.profile_table)
+        ends = [tuple(float(f"{v:.6g}") for v in end) for end in self.profile[1:]]
+        with self.ctx.session.group("Extract profile"):
+            name = self.ctx.do(self.ctx.session.line_profile, matrix.name, *ends, **({"replace": old.name} if old else {}))
+            if name is None:
+                return
+            table = project.by_name("tables", name)
+            self.profile_table = table.id
+            graph = next((h for h in project.graphs for _, t in h.traces() if t.table == table.id), None)
+            if graph is None:
+                graph = project.by_name("graphs", self.ctx.session.plot(name, *self._profile_axes(table), "line"))
+        self.ctx.open_item.emit(graph.id)
+
+    @staticmethod
+    def _profile_axes(table) -> tuple[str, str]:
+        """Against the distance if there is one, else against the axis that changes more."""
+        x = table.columns[0]
+        if len(table.columns) == 3 and np.ptp(x.values) < 1e-9 * max(float(np.abs(x.values).max()), 1e-300):
+            x = table.columns[1]
+        return x.name, table.columns[-1].name
 
     def _toggle_point(self, position) -> None:
         hit = self.nearest(position, 16)
@@ -455,7 +629,10 @@ class FigureView(QWidget):
         self._hover = None
         if part == "plot":
             hit = self.nearest(position)
-            if hit:
+            box = self._box_under(unit, g) if hit is None else None
+            if box:
+                text = box
+            elif hit:
                 trace, row = hit[4], hit[2]
                 s = self.ctx.session.source.series(trace)
                 y = (float(s.y[row]) - trace.offset) / trace.factor  # the value measured, wherever it is drawn
@@ -463,11 +640,15 @@ class FigureView(QWidget):
                 sy = f" ± {format_number(float(s.sy[row]) / abs(trace.factor), 2)}" if s.sy is not None else ""
                 scale = g.right if trace.axis == "right" and g.right else g.left
                 text = tr("{name}, row {row}:  x = {x}   y = {y}", name=markup.plain(self.ctx.session.source.label(trace)),
-                          row=row + 1, x=self._value(float(s.x[row]), g.x, 7) + sx, y=self._value(y, scale, 7) + sy)
+                          row=row + 1, x=write(float(s.x[row]), g.x) + sx, y=write(y, scale) + sy)
                 self._hover = (hit[3], text)
             else:
                 x, y = g.to_data(unit)
-                text = f"x = {self._value(x, g.x, 6)}   y = {self._value(y, g.left, 6)}"
+                text = f"x = {write(x, g.x, 6)}   y = {write(y, g.left, 6)}"
+                if matrix := self._matrix_of(g):
+                    row, column = round((y - matrix.y0) / matrix.dy), round((x - matrix.x0) / matrix.dx)
+                    if 0 <= row < matrix.values.shape[0] and 0 <= column < matrix.values.shape[1]:
+                        text += f"   z = {format_number(float(matrix.values[row, column]), 6)}"
             self.hovered.emit(text)
         else:
             self.hovered.emit("")
@@ -475,17 +656,32 @@ class FigureView(QWidget):
             self.update()
         self._update_cursor(position)
 
-    @staticmethod
-    def _value(value: float, scale, digits: int) -> str:
-        if scale.kind == "number":
-            return format_number(value, digits)
-        return times.write(value, scale.kind, 0 if scale.high - scale.low > 60 else 3)
+    def _box_under(self, unit: QPointF, g: PanelGeometry) -> str:
+        """The numbers of the box under the pointer."""
+        source = self.ctx.session.source
+        for trace in g.panel.traces:
+            if not trace.visible or trace.kind != "xy" or trace.shape != "box":
+                continue
+            x, y = g.to_data(unit, trace.axis)
+            s = source.series(trace)
+            boxes = source.boxes(trace)
+            half = ((s.width if s and s.width else Figure.bar_width(np.array([b.x for b in boxes])) * 0.6) / 2) if boxes else 0
+            box = next((b for b in boxes if abs(b.x - x) <= half and b.low <= y <= b.high), None)
+            if box:
+                def number(v, trace=trace):
+                    return format_number((v - trace.offset) / trace.factor, 6)
+
+                return tr("{name}: median {median}, half of the values from {q1} to {q3}, {n} points",
+                          name=write(box.x, g.x), median=number(box.median), q1=number(box.q1), q3=number(box.q3), n=box.count)
+        return ""
 
     def _update_cursor(self, position: QPointF | None = None) -> None:
         edges = self._range_edges()
         if position is not None and edges and any(abs(position.x() - x) < 7 for x in edges[:2]):
             self.setCursor(Qt.CursorShape.SplitHCursor)
-        elif self.mode in ("zoom", "range"):
+        elif position is not None and self.mode != "exclude" and self._cursor_at(position):
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        elif self.mode in ("zoom", "range", "cursors", "profile"):
             self.setCursor(Qt.CursorShape.CrossCursor)
         elif self.mode == "exclude":
             self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -504,9 +700,14 @@ class FigureView(QWidget):
     def keyPressEvent(self, event):
         key = event.key()
         if key == Qt.Key.Key_Escape:
-            self._band = self._drag = None
-            self.ctx.set_range(None, None)
+            self._band = self._drag = self.profile = None
+            if self.mode == "cursors" and self.cursors.marks:
+                self.clear_cursors()
+            else:
+                self.ctx.set_range(None, None)
             self.update()
+        elif self.mode == "cursors" and self.cursors.marks and self._cursor_key(key, event.modifiers()):
+            self._cursors_moved()
         elif key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Plus, Qt.Key.Key_Minus,
                      Qt.Key.Key_Equal) and self.ctx.panel < len(self.geometry_list):
             g = self.geometry_list[self.ctx.panel]
@@ -519,6 +720,21 @@ class FigureView(QWidget):
             self.autoscale()
         else:
             super().keyPressEvent(event)
+
+    def _cursor_key(self, key, modifiers) -> bool:
+        """Arrows move the active cursor, the letters A and B choose it."""
+        step = 10 if modifiers & Qt.KeyboardModifier.ShiftModifier else 1
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            spot = self.cursors.spot(self.cursors.active, self.graph)
+            g = self.geometry_list[spot.panel] if spot and spot.panel < len(self.geometry_list) else None
+            self.cursors.step(self.graph, step if key == Qt.Key.Key_Right else -step, (g.x.high - g.x.low) / 200 if g else 0.0)
+        elif key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self.cursors.other_trace(self.graph, -1 if key == Qt.Key.Key_Up else 1)
+        elif key in (Qt.Key.Key_A, Qt.Key.Key_B) and (letter := chr(int(key))) in self.cursors.marks:
+            self.cursors.active = letter
+        else:
+            return False
+        return True
 
     def contextMenuEvent(self, event):
         graph = self.graph
@@ -596,7 +812,9 @@ class GraphEditor(QWidget):
         for mode, icon, tip in (("pan", "pan", "Move: drag to pan, wheel to zoom, Shift+drag to zoom on an area"),
                                 ("zoom", "zoom", "Zoom on an area"),
                                 ("range", "range", "Choose the range of x used by fits and analysis"),
-                                ("exclude", "exclude", "Click points to leave them out of fits")):
+                                ("exclude", "exclude", "Click points to leave them out of fits"),
+                                ("cursors", "cursors", "Cursors: click two points of a curve to measure between them"),
+                                ("profile", "profile", "Profile: drag a line on an image to see the values along it")):
             b = tool(icon, tr(tip), lambda m=mode: self.set_mode(m), checkable=True)
             group.addButton(b)
             bar.addWidget(b)
@@ -611,9 +829,26 @@ class GraphEditor(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addLayout(bar)
+        self.measures = QWidget()
+        self.measures.setObjectName("side")
+        row = QHBoxLayout(self.measures)
+        row.setContentsMargins(12, 5, 8, 5)
+        self.report = label()
+        self.report.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        row.addWidget(self.report, 1)
+        self.use_range = button(tr("Use as range"), lambda: ctx.set_range(*self.view.cursor_range()),
+                                tip=tr("Fits and analysis use only the data between the cursors"))
+        row.addWidget(self.use_range)
+        self.copy_report = button(tr("Copy"), self._copy_report)
+        row.addWidget(self.copy_report)
+        row.addWidget(tool("close", tr("Remove the cursors"), self._close_cursors))
+        self.measures.hide()
+        layout.addWidget(self.measures)
         layout.addWidget(self.view, 1)
         self.setFocusProxy(self.view)
         self.view.hovered.connect(self.readout.setText)
+        self.view.measured.connect(self._show_measures)
+        self._offer_profile()
         for signal in (ctx.selection, ctx.range_changed, ctx.preview_changed):
             signal.connect(self.view.update)
 
@@ -621,9 +856,41 @@ class GraphEditor(QWidget):
         self.view.mode = mode
         self.modes[mode].setChecked(True)
         self.view._update_cursor()
+        self._show_measures()
+        self.view.update()
+
+    def _offer_profile(self) -> None:
+        """Only images have profiles."""
+        graph = self.view.graph
+        self.modes["profile"].setVisible(bool(graph) and any(t.kind == "image" for _, t in graph.traces()))
+
+    def _show_measures(self) -> None:
+        view = self.view
+        lines = view.cursors.report(view.graph, view.geometry_list) if view.graph and view.cursors.marks else []
+        self.measures.setVisible(bool(lines) or view.mode == "cursors")
+        self.report.setText("\n".join(lines) or tr("Click on a curve to put cursor A, then click again for cursor B. Drag them, or "
+                                                   "move them with the arrow keys."))
+        # Room for three lines from the start: the graph must not jump under the mouse.
+        self.report.setMinimumHeight(max(self.report.heightForWidth(max(self.report.width(), 200)),
+                                         3 * self.report.fontMetrics().lineSpacing()))
+        self.use_range.setEnabled(view.cursor_range() is not None)
+        self.copy_report.setEnabled(bool(lines))
+
+    def _copy_report(self) -> None:
+        QApplication.clipboard().setText(self.report.text())
+        self.ctx.message.emit(tr("Results copied"), "info")
+
+    def _close_cursors(self) -> None:
+        self.view.clear_cursors()
+        if self.view.mode == "cursors":
+            self.set_mode("pan")
 
     def refresh(self) -> None:
         self.view.refresh()
+        self._offer_profile()
+        if self.view.cursors.marks:
+            self.view.repaint()  # so that the geometry is that of the new data
+            self._show_measures()
 
     def publish_selection(self) -> None:
         self.ctx.select(item=self.item_id)

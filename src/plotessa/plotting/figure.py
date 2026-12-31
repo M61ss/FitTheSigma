@@ -22,6 +22,7 @@ from plotessa.plotting.ticks import Scale, Tick, make_scale, ticks
 
 U = 20.0  # units per point
 MM = 72 / 25.4 * U  # units per millimetre
+SLANT = math.sqrt(0.5)  # labels that do not fit are written at 45 degrees
 DENSE = 20_000  # above this many visible markers, draw them as a bitmap
 MANY_LINES = 60_000  # a line that wanders more than this is a solid patch: a part of it looks the same
 
@@ -56,6 +57,7 @@ class _Axes:
 
     ticks: dict[str, tuple[list[Tick], list[float], int]] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
+    slanted: bool = False  # the numbers or names under the x axis
 
 
 def size(graph: Graph) -> tuple[float, float]:
@@ -142,10 +144,13 @@ class Figure:
             low = min(low, float(reach.min())) if len(reach) else low
         if trace.shape == "bars":
             if which == "x":
-                half = self._bar_width(v) / 2
+                half = self.bar_width(v) / 2
                 low, high = low - half, high + half
             elif not log:
                 low, high = min(low, trace.offset), max(high, trace.offset)
+        elif trace.shape == "box" and which == "x":
+            half = self.bar_width(v) / 2
+            low, high = low - half, high + half
         elif (trace.fill or trace.shape == "stems") and which != "x" and not log:
             low, high = min(low, trace.offset), max(high, trace.offset)
         return low, high
@@ -165,7 +170,7 @@ class Figure:
         return (float(flat.min()), float(flat.max())) if len(flat) else (None, None)
 
     @staticmethod
-    def _bar_width(x: np.ndarray) -> float:
+    def bar_width(x: np.ndarray) -> float:
         steps = np.diff(np.unique(x))
         return float(steps.min()) if len(steps) else 1.0
 
@@ -182,15 +187,21 @@ class Figure:
         known = [v for v in limits if v[0] is not None]
         low = min((v[0] for v in known), default=None)
         high = max((v[1] for v in known), default=None)
+        pad = all(v[2] for v in known) if known else True
         g = PanelGeometry(panel, x_owner=owner)
-        def kind(panels, which):
-            traces = [t for p in panels for t in p.traces if t.visible and (which == "x" or t.axis == which)]
-            return self.source.axis_kind(traces, "x" if which == "x" else "y")
 
-        g.x = make_scale(owner.x, low, high, all(v[2] for v in known) if known else True, kind(members, "x"))
-        g.left = make_scale(panel.left, *self._limits(panel, "left"), kind([panel], "left"))
+        def shown(panels, which):
+            return [t for p in panels for t in p.traces if t.visible and (which == "x" or t.axis == which)]
+
+        traces = shown(members, "x")
+        kind, names = self.source.axis_kind(traces, "x"), ()
+        if kind == "name":
+            names = self.source.axis_names(traces)
+            low, high, pad = -0.5, max(len(names), 1) - 0.5, False
+        g.x = make_scale(owner.x, low, high, pad, kind, names)
+        g.left = make_scale(panel.left, *self._limits(panel, "left"), self.source.axis_kind(shown([panel], "left"), "y"))
         if any(t.axis == "right" and t.visible for t in panel.traces):
-            g.right = make_scale(panel.right, *self._limits(panel, "right"), kind([panel], "right"))
+            g.right = make_scale(panel.right, *self._limits(panel, "right"), self.source.axis_kind(shown([panel], "right"), "y"))
         return g
 
     # --- layout -----------------------------------------------------------------------
@@ -207,7 +218,10 @@ class Figure:
 
     def _measure(self, g: PanelGeometry, width: float, height: float) -> _Axes:
         a = _Axes()
-        a.ticks["x"] = ticks(g.x, int(width / (self.font * (5.2 if g.x.kind == "number" else 7))))
+        if g.x.kind == "name":
+            a.ticks["x"], a.slanted = self._names(g.x, width)
+        else:
+            a.ticks["x"] = ticks(g.x, int(width / (self.font * (5.2 if g.x.kind == "number" else 7))))
         a.ticks["left"] = ticks(g.left, int(height / (self.font * 3.2)))
         if g.right:
             a.ticks["right"] = ticks(g.right, int(height / (self.font * 3.2)))
@@ -219,6 +233,19 @@ class Figure:
             a.labels[which] = self._axis_label(owner, which) or (
                 self._axis_label(g.panel, which) if which == "x" and not owner.x.label else "")
         return a
+
+    def _names(self, scale: Scale, width: float) -> tuple[tuple, bool]:
+        """Ticks with names: on one line if there is room, else on more lines, else slanted, and at last only some."""
+        major = ticks(scale, 10**9)[0]
+        room = width / (scale.high - scale.low) - 4 * U
+        wrapped = [Tick(t.value, t.label if self._text(t.label).width <= room else t.label.replace(" ", "\n")) for t in major[:100]]
+        if len(major) <= 100 and all(self._text(t.label).width <= room for t in wrapped):
+            return (wrapped, [], 0), False
+        return ticks(scale, max(1, int(width / (self._text("0").height * 1.15)))), True
+
+    def _x_labels_height(self, a: _Axes) -> float:
+        blocks = [self._text(t.label) for t in a.ticks["x"][0]] or [self._text("0")]
+        return max((b.width + b.height) * SLANT if a.slanted else b.height for b in blocks)
 
     def _tick_length(self, axis: Axis) -> float:
         return 3.5 * U if axis.ticks in ("out", "both") else 0.0
@@ -253,11 +280,15 @@ class Figure:
                     if a.labels[which]:
                         need += self._text(a.labels[which]).height + 3 * U
                     side[p.column] = max(side[p.column], need)
+                if a.slanted and lowest:  # a slanted name begins to the left of its tick
+                    begins = max((self._text(t.label).width * SLANT - float(g.x.fraction(t.value)) * g.plot.width()
+                                  for t in a.ticks["x"][0]), default=0)
+                    left[p.column] = max(left[p.column], min(begins, total_w / 4))
                 if self._colorbar(p) is not None:
                     side_need = self.font * 1.3 + self._colorbar_text_width(p) + 14 * U
                     right[p.column] = max(right[p.column], side_need + (right[p.column] if g.right else 0))
                 if lowest:
-                    need = self._tick_length(p.x) + 3 * U + max((self._text(t.label).height for t in a.ticks["x"][0]), default=line)
+                    need = self._tick_length(p.x) + 3 * U + min(self._x_labels_height(a), total_h / 3)
                     if a.labels["x"] or a.ticks["x"][2]:
                         need += self._text(a.labels["x"] or "0").height + 1.5 * U
                     bottom[p.row] = max(bottom[p.row], need)
@@ -405,13 +436,19 @@ class Figure:
         gap = 3 * U
         if g.x_owner is p:
             major, _, power = axes.ticks["x"]
-            line_height = max((self._text(t.label).height for t in major), default=self._text("0").height)
+            line_height = min(self._x_labels_height(axes), size(self.graph)[1] / 3)
             y = plot.bottom() + self._tick_length(x_axis) + gap
             last_end = -math.inf
             for t in sorted(major, key=lambda t: float(g.x.fraction(t.value))):
                 block = self._text(t.label)
                 x = plot.left() + float(g.x.fraction(t.value)) * plot.width() - block.width / 2
-                if x > last_end:
+                if axes.slanted:
+                    painter.save()
+                    painter.translate(x + block.width / 2, y)
+                    painter.rotate(-45)
+                    block.draw(painter, -block.width, -block.height * 0.2)
+                    painter.restore()
+                elif x > last_end:
                     block.draw(painter, x, y, 0.5)
                     last_end = x + block.width + 2 * U
             y += line_height + 1.5 * U
@@ -456,12 +493,15 @@ class Figure:
         s = self.source.series(trace)
         if s is None or not len(s.x):
             return
+        if trace.shape == "box":
+            self._boxes(painter, g, trace, s)
+            return
         keep = slice(None)
         if s.increasing and len(s.x) > 2000:  # look only at what is on screen
             ends = sorted((float(g.x.value(0)), float(g.x.value(1))))
             first, last = np.searchsorted(s.x, ends)
             keep = slice(max(int(first) - 1, 0), int(last) + 1)
-        s = Series(*(None if a is None else a[keep] for a in (s.x, s.y, s.sx, s.sy, s.excluded)), s.increasing)
+        s = Series(*(None if a is None else a[keep] for a in (s.x, s.y, s.sx, s.sy, s.excluded)), s.increasing, s.width)
         px, py = g.to_unit(s.x, s.y, trace.axis)
         color = self._color(trace.color)
         base = g.plot.bottom()
@@ -551,7 +591,7 @@ class Figure:
 
     def _bars(self, painter, trace, s, px, py, shown, base, g, color) -> None:
         x, y = s.x[shown], py[shown]
-        half = self._bar_width(x) / 2 if len(x) else 0.5
+        half = (s.width or self.bar_width(x)) / 2 if len(x) else 0.5
         a, _ = g.to_unit(x - half, x)
         b, _ = g.to_unit(x + half, x)
         gap = min(0.8 * U, float(np.median(np.abs(b - a))) * 0.15) if len(x) else 0
@@ -569,6 +609,38 @@ class Figure:
             low, high = np.minimum(y, base), np.maximum(y, base)
         rects = [QRectF(*r) for r in np.column_stack([left, low, width, high - low]).tolist()]
         painter.drawRects(rects)
+
+    def _boxes(self, painter, g, trace, s) -> None:
+        """From the first to the third quartile, a line at the median, whiskers, and the values beyond them as points."""
+        boxes = self.source.boxes(trace)
+        if not boxes:
+            return
+        x = np.array([b.x for b in boxes])
+        half = (s.width or self.bar_width(x) * 0.6) / 2
+        center, _ = g.to_unit(x, x, trace.axis)
+        left, _ = g.to_unit(x - half, x, trace.axis)
+        right, _ = g.to_unit(x + half, x, trace.axis)
+        levels = np.array([(b.low, b.q1, b.median, b.q3, b.high) for b in boxes])
+        _, py = g.to_unit(np.repeat(x, 5), levels.ravel(), trace.axis)
+        # On a logarithmic axis, what is not positive lies below the page.
+        py = np.clip(np.where(np.isfinite(py), py, g.plot.bottom() + 1e4), -1e7, 1e7).reshape(-1, 5)
+        color, width = self._color(trace.color), trace.line_width
+        for c, a, b, (low, q1, median, q3, high) in zip(center.tolist(), left.tolist(), right.tolist(), py.tolist()):
+            if not all(map(math.isfinite, (a, b, c))) or max(a, b) < g.plot.left() or min(a, b) > g.plot.right():
+                continue
+            painter.setPen(self._pen(color, width))
+            painter.setBrush(self._color(trace.color, 0.22))
+            painter.drawRect(QRectF(QPointF(min(a, b), q3), QPointF(max(a, b), q1)))
+            cap = (b - a) / 4
+            painter.drawLines([QLineF(c, q1, c, low), QLineF(c, q3, c, high), QLineF(c - cap, low, c + cap, low),
+                               QLineF(c - cap, high, c + cap, high)])
+            painter.setPen(self._pen(color, width * 2))
+            painter.drawLine(QLineF(a, median, b, median))
+        if trace.marker != "none":
+            px = np.repeat(center, [len(b.outliers) for b in boxes])
+            _, py = g.to_unit(np.zeros(len(px)), np.concatenate([b.outliers for b in boxes]), trace.axis)
+            good = np.isfinite(px) & np.isfinite(py)
+            self._markers(painter, trace, px[good], py[good], color, g.plot)
 
     def _error_bars(self, painter, g, trace, s, px, py, shown, color) -> None:
         cap = trace.error_cap * U
@@ -849,9 +921,9 @@ class Figure:
             middle = top + block.line_height / 2
             left = x + margin
             color = self._color(trace.color)
-            if trace.shape == "bars":
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(self._color(trace.color, 0.75))
+            if trace.shape in ("bars", "box"):
+                painter.setPen(Qt.PenStyle.NoPen if trace.shape == "bars" else self._pen(color, trace.line_width))
+                painter.setBrush(self._color(trace.color, 0.75 if trace.shape == "bars" else 0.22))
                 painter.drawRect(QRectF(left + sample * 0.25, middle - self.font * 0.3, sample * 0.5, self.font * 0.6))
             else:
                 if trace.kind == "fit" and trace.band != "none":

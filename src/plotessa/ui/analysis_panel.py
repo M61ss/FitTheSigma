@@ -5,15 +5,16 @@ from __future__ import annotations
 import html
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout
 
 from plotessa.analysis.operations import OPERATIONS
 from plotessa.core.numbers import format_number
 from plotessa.i18n import tr
 from plotessa.ui.context import Context
 from plotessa.ui.data_picker import DataPicker
+from plotessa.ui.options import Options
 from plotessa.ui.properties import Page
-from plotessa.ui.widgets import Check, Choice, NumberEdit, button, label
+from plotessa.ui.widgets import Check, Choice, button, label
 
 
 class AnalysisPanel(Page):
@@ -32,8 +33,8 @@ class AnalysisPanel(Page):
         s.wide(self.operation)
         self.help = label(role="muted")
         s.wide(self.help)
-        self.form = s.form
-        self.first = s.form.rowCount()  # the options of the operation go here
+        self.options = Options(s.form)
+        self.fields = self.options.fields
         self.plot = Check(tr("Plot the result"), True)
         s.wide(self.plot)
         self.run = button(tr("Calculate"), self.calculate, "analysis", primary=True)
@@ -51,7 +52,6 @@ class AnalysisPanel(Page):
         self.result.hide()
         self.column.addStretch()
         self.text = ""
-        self.fields: dict[str, QWidget] = {}
         self.operation.chosen.connect(self._operation_changed)
         ctx.changed.connect(self.picker.refresh)
         ctx.selection.connect(self.picker.refresh)
@@ -67,34 +67,9 @@ class AnalysisPanel(Page):
         self.help.setText(tr(op.help))
         self.help.setVisible(bool(op.help))
         self.picker.set_second(op.needs_second)
-        for w in self.fields.values():
-            self.form.removeRow(w)
-        self.fields = {}
-        for p in op.params:
-            if p.kind == "choice":
-                w = Choice((v, tr(t)) for v, t in p.choices)
-                w.set_value(p.default)
-            elif p.kind == "bool":
-                w = Check(tr(p.label), p.default)
-            else:
-                w = NumberEdit(p.default, integer=p.kind == "int", required=True)
-            w.setAccessibleName(tr(p.label))
-            if p.help:
-                w.setToolTip(tr(p.help))
-            self.fields[p.name] = w
-            row = self.first + len(self.fields) - 1
-            if p.kind == "bool":
-                self.form.insertRow(row, w)
-            else:
-                self.form.insertRow(row, tr(p.label), w)
+        self.options.show(op.params)
         self.plot.setVisible(op.group != "Statistics")
         self.result.hide()
-
-    def values(self) -> dict:
-        out = {}
-        for name, w in self.fields.items():
-            out[name] = w.currentData() if isinstance(w, Choice) else w.isChecked() if isinstance(w, Check) else w.value()
-        return out
 
     def calculate(self) -> None:
         names = self.picker.names()
@@ -102,7 +77,7 @@ class AnalysisPanel(Page):
             self.ctx.message.emit(tr("Choose the data to analyse first"), "error")
             return
         op = OPERATIONS[self.operation.currentData()]
-        settings = {k: v for k, v in self.values().items() if v != next(p.default for p in op.params if p.name == k)}
+        settings = self.options.values()
         low, high = self.ctx.x_range
         settings |= {k: v for k, v in (("x_min", low), ("x_max", high)) if v is not None}
         if op.needs_second:
@@ -119,7 +94,8 @@ class AnalysisPanel(Page):
             f"<tr><td style='padding:1px 12px 1px 0'>{html.escape(k)}</td><td><b>{html.escape(v)}</b></td></tr>"
             for k, v in rows) + "</table>")
         if out.graph or out.table:
-            item = self.ctx.project.by_name("graphs", out.graph) if out.graph else self.ctx.project.by_name("tables", out.table)
+            section, name = ("graphs", out.graph) if out.graph else ("matrices" if out.matrix else "tables", out.table)
+            item = self.ctx.project.by_name(section, name)
             self.ctx.open_item.emit(item.id)
 
     def copy(self) -> None:

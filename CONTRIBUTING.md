@@ -73,6 +73,7 @@ checks that every function finds its own parameters again.
 
 **An analysis operation.** Write a function that takes `Data` and options and returns `Output` in `analysis/operations.py`,
 and register it with `@operation`. Menu, form and `sp.analyze` come from the declaration. Test it against a known result.
+Operations on matrices work the same way, in `analysis/matrices.py`.
 
 **A file format.** Add a reader in `io/readers.py` that returns `Loaded` tables or matrices and register its extension in
 `FILTERS` (the file dialog) and in `read` (which reader to use). Never load formats that can run code, such as pickle. Add a test that writes and reads a small file.

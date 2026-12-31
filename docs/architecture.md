@@ -90,6 +90,7 @@ running. Increase `FORMAT_VERSION` when earlier versions could no longer read th
 | `models.py` | fit functions: displayed formula, parameters, calculation, guess of the starting values, units of the parameters |
 | `fitting.py` | least squares, fits of several curves, confidence bands, errors by simulation |
 | `operations.py` | transforms, filters, peaks, statistics… each declared with `@operation` |
+| `matrices.py` | the same for matrices, plus the way from points to a matrix and to a profile |
 | `report.py` | the results in words |
 
 **Fits.** They use `scipy.optimize.least_squares`. The starting values must not depend on units or on the number of points:
@@ -107,7 +108,8 @@ shared ones plus a set of the others for each curve. Then it calls the ordinary 
 the same, so the result can be reproduced.
 
 **Operations.** The `@operation` decorator declares name, group and options. The menu, the form in the Analysis panel and
-`sp.analyze` come from there.
+`sp.analyze` come from there. `matrices.py` has a catalogue of its own, for `sp.transform` and the panel of a matrix; the form is
+the same (`ui/options.py`).
 
 ### `io/`: the files
 
@@ -133,6 +135,11 @@ redraw in 0.1 to 0.3 s.
 `Trace.factor` and `Trace.offset` move only the drawing: `Source` applies them to the arrays ready to draw, while fits and
 analysis always read the original data.
 
+**Names along an axis.** A trace whose x is a column of text gets the positions 0, 1, 2… `Source.names` collects the names of all
+the traces that share the axis, so the same name stands in the same place, and `Source._slot` makes room for bars side by side.
+From there on everything works with numbers; only `ticks.py` writes names. A box plot is a trace with `shape="box"`: `Source.boxes`
+groups the values by x and calculates the quartiles once.
+
 Drawing also returns the geometry (`PanelGeometry`): where panels, legends and texts are. The interface uses it to know what is
 under the pointer.
 
@@ -143,7 +150,8 @@ under the pointer.
 | `context.py` | what everything shares: session, selection, x range, signals |
 | `main_window.py` | menus, toolbar, side-by-side tabs, opening and saving |
 | `table_editor.py`, `graph_editor.py`, `text_editors.py` | the editors in the tabs |
-| `properties.py`, `fit_panel.py`, `analysis_panel.py` | the panels on the right |
+| `cursors.py` | cursors A and B: where they are and what they measure; `graph_editor.py` draws and moves them |
+| `properties.py`, `fit_panel.py`, `analysis_panel.py`, `options.py` | the panels on the right |
 | `console.py` | console and scripts |
 | `dialogs.py`, `widgets.py`, `icons.py`, `theme.py` | dialogs and common pieces |
 | `recovery.py`, `settings.py` | safety copies, preferences |
@@ -168,7 +176,7 @@ and know nothing about languages. `tests/test_i18n.py` reads the code and fails 
 | File | What it checks |
 | --- | --- |
 | `test_core.py`, `test_session.py` | model, formulas, undo, commands, history that can be run again |
-| `test_fitting.py`, `test_operations.py` | results against published reference values (NIST, York) or exact ones |
+| `test_fitting.py`, `test_operations.py`, `test_matrices.py` | results against published reference values (NIST, York) or exact ones |
 | `test_io.py` | reading files of several kinds, and oddities |
 | `test_times.py` | dates and durations, from the file to the axis |
 | `test_plotting.py` | ticks, text, export |

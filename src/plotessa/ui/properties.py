@@ -13,11 +13,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from plotessa.analysis.matrices import MATRIX_OPERATIONS
 from plotessa.core.model import Graph, Matrix, Note, Script, Table, Trace
 from plotessa.i18n import tr
 from plotessa.plotting import colors, markup
 from plotessa.ui import icons
 from plotessa.ui.context import Context
+from plotessa.ui.options import Options
 from plotessa.ui.widgets import (
     Check,
     Choice,
@@ -33,7 +35,7 @@ from plotessa.ui.widgets import (
 LINES = (("none", "None"), ("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted"), ("dashdot", "Dash-dot"))
 MARKERS = (("none", "None"), ("circle", "Circle"), ("square", "Square"), ("triangle", "Triangle"), ("diamond", "Diamond"),
            ("plus", "Plus"), ("cross", "Cross"), ("star", "Star"), ("dot", "Dot"))
-SHAPES = (("line", "Line"), ("step", "Steps"), ("bars", "Bars"), ("stems", "Stems"))
+SHAPES = (("line", "Line"), ("step", "Steps"), ("bars", "Bars"), ("stems", "Stems"), ("box", "Box plot"))
 LEGENDS = (("auto", "Automatic"), ("none", "Hidden"), ("top-left", "Top left"), ("top-right", "Top right"),
            ("bottom-left", "Bottom left"), ("bottom-right", "Bottom right"), ("custom", "Where dragged"))
 SIZES = (((85, 65), "One column, 85 mm"), ((150, 105), "Page, 150 mm"), ((180, 100), "Two columns, 180 mm"),
@@ -401,6 +403,8 @@ class GraphPage(Page):
             extra = {"line": "solid"}
         if shape == "bars":
             extra = {"marker": "none", "line": "none"}
+        elif shape == "box":
+            extra = {"marker": "circle", "line": "none"}
         elif trace.shape == "bars":
             extra = {"marker": "circle"} if shape != "step" else {"line": "solid"}
         self._style(shape=shape, **extra)
@@ -479,13 +483,13 @@ class GraphPage(Page):
             form, data = self.look.form, None if curve else source.series(trace)
             for w, shown in ((self.expression, trace.kind == "function"), (self.shape, not curve), (self.marker, not curve),
                              (self.marker_size, not curve and trace.marker != "none"),
-                             (self.line_width, curve or trace.line != "none" or trace.shape == "stems"),
+                             (self.line_width, curve or trace.line != "none" or trace.shape in ("stems", "box")),
                              (self.band, trace.kind == "fit"), (self.level, trace.kind == "fit" and trace.band != "none"),
                              (self.open, not curve and trace.marker not in ("none", "plus", "cross", "dot")),
                              (self.fill, not curve and trace.shape in ("line", "step")),
                              (self.factor, trace.kind != "residuals"), (self.offset, trace.kind != "residuals"),
-                             (self.y_errors, bool(data and data.sy is not None)),
-                             (self.x_errors, bool(data and data.sx is not None)), (self.in_range, trace.kind == "fit"),
+                             (self.y_errors, bool(data and data.sy is not None and trace.shape != "box")),
+                             (self.x_errors, bool(data and data.sx is not None and trace.shape != "box")), (self.in_range, trace.kind == "fit"),
                              (self.line, curve or trace.shape in ("line", "step"))):
                 form.setRowVisible(w, shown)
             self.name.set_text(trace.label)
@@ -547,7 +551,38 @@ class MatrixPage(Page):
         s.row(tr("Direction"), self.along)
         s.row(tr("At"), self.at)
         s.wide(button(tr("Extract profile"), self._profile))
+        self.operation_section = s = self.section("Operation")
+        self.operation = Choice((op.key, tr(op.label)) for op in MATRIX_OPERATIONS.values())
+        self.operation.setAccessibleName(tr("Operation"))
+        self.operation.setMaxVisibleItems(20)
+        self.operation.chosen.connect(self._operation_changed)
+        s.wide(self.operation)
+        self.help = label(role="muted")
+        s.wide(self.help)
+        self.options = Options(s.form)
+        self.plot = Check(tr("Plot the result"), True)
+        s.wide(self.plot)
+        s.wide(button(tr("Calculate"), self._calculate, "analysis", primary=True))
         self.column.addStretch()
+        self._operation_changed()
+
+    def choose(self, key: str) -> None:
+        self.operation.set_value(key)
+        self._operation_changed()
+        self.ensureWidgetVisible(self.operation_section)
+
+    def _operation_changed(self) -> None:
+        op = MATRIX_OPERATIONS[self.operation.currentData()]
+        self.help.setText(tr(op.help))
+        self.help.setVisible(bool(op.help))
+        self.options.show(op.params)
+
+    def _calculate(self) -> None:
+        name = self.ctx.do(self.session.transform, self.ctx.item.name, self.operation.currentData(), **self.options.values())
+        if name:
+            graph = self.ctx.do(self.session.plot_matrix, name) if self.plot.isChecked() else None
+            section, name = ("graphs", graph) if graph else ("matrices", name)
+            self.ctx.open_item.emit(self.ctx.project.by_name(section, name).id)
 
     def _set(self, **settings) -> None:
         if isinstance(self.ctx.item, Matrix):

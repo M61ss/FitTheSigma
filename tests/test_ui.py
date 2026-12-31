@@ -688,3 +688,159 @@ def test_menus_beside_the_last_column_and_on_an_empty_table(window, monkeypatch)
     editor._column_menu(beside)
     assert shown == []
     assert editor.model.flags(editor.model.index(-1, -1)) == Qt.ItemFlag.NoItemFlags
+
+
+# cursors, names, boxes and matrices
+
+
+def cursors_on(window, view, *points):
+    editor = window.workspace.editor(window.ctx.item_id)
+    editor.set_mode("cursors")
+    for x, y in points:
+        QTest.mouseClick(view, Left, Mod.NoModifier, at(view, x, y))
+    return editor
+
+
+def test_cursors_measure_between_points(window):
+    view = line_graph(window)
+    editor = cursors_on(window, view, (2, 5), (6, 13))
+    text = editor.report.text()
+    assert "A   x = 2   y = 5   (y, row 3)" in text and "B   x = 6   y = 13" in text
+    assert "Δx = 4" in text and "Δy/Δx = 2" in text and "1/Δx = 0.25" in text and "mean y = 9" in text
+    editor.use_range.click()
+    assert window.ctx.x_range == (2, 6)
+    view.grab()
+
+
+def test_cursors_move_with_keys_and_mouse(window):
+    view = line_graph(window)
+    editor = cursors_on(window, view, (2, 5), (6, 13))
+    QTest.keyClick(view, Key.Key_Right)
+    assert view.cursors.spot("B", view.graph).x == 7
+    QTest.keyClick(view, Key.Key_A)
+    QTest.keyClick(view, Key.Key_Left, Mod.ShiftModifier)
+    assert view.cursors.spot("A", view.graph).x == 0
+    drag(view, at(view, 7, 15), at(view, 4, 2))
+    assert view.cursors.spot("B", view.graph).x == 4
+    QTest.mouseClick(view, Left, Mod.NoModifier, at(view, 9, 19))  # with both in place, the closest one moves
+    assert view.cursors.spot("B", view.graph).x == 9 and view.cursors.spot("A", view.graph).x == 0
+    QTest.keyClick(view, Key.Key_Escape)
+    assert not view.cursors.marks and editor.measures.isVisible()
+    editor._close_cursors()
+    assert view.mode == "pan" and not editor.measures.isVisible()
+
+
+def test_cursors_on_functions_and_after_changes(window):
+    view = line_graph(window)
+    window.session.plot_function("x^2", window.ctx.item.name)
+    settle(window)
+    view.grab()
+    editor = cursors_on(window, view, (3, 9), (5, 11))
+    a = view.cursors.spot("A", view.graph)
+    assert a.row < 0 and a.y == pytest.approx(a.x**2) and abs(a.x - 3) < 0.05
+    QTest.keyClick(view, Key.Key_A)
+    QTest.keyClick(view, Key.Key_Up)
+    assert view.cursors.spot("A", view.graph).trace.kind == "xy"
+    window.session.set_cells("Data", 5, 1, [["100"]])
+    settle(window)
+    assert "y = 100" in editor.report.text()
+    window.session.delete("Data")
+    settle(window)
+    view.grab()
+    assert not view.cursors.spots(view.graph)
+
+
+def test_cursors_need_something_to_stand_on(window, messages):
+    window.session.new_table("E", {"x": [np.nan, np.nan], "y": [1.0, 2.0]})
+    window.session.plot("E", "x", "y")
+    window.open_first()
+    settle(window)
+    view = window.workspace.editor(window.ctx.item_id).view
+    view.grab()
+    cursors_on(window, view, (0.5, 0.5))
+    assert messages[-1] == ("error", "Cursors need a curve or points to stand on")
+
+
+def test_names_and_boxes_from_the_window(window):
+    editor = table_editor(window, who=["a", "b", "a", "b"], v=[1.0, 2.0, 3.0, 4.0])
+    editor.plot("bars")
+    settle(window)
+    trace = window.ctx.item.panels[0].traces[0]
+    assert window.ctx.project.tables[0].find(trace.x).name == "who"
+    page = window.properties.graph_page
+    page.shape.set_value("box")
+    page.shape.chosen.emit("box")
+    settle(window)
+    assert trace.shape == "box" or window.ctx.item.panels[0].traces[0].shape == "box"
+    view = window.workspace.editor(window.ctx.item_id).view
+    view.grab()
+    texts = []
+    view.hovered.connect(texts.append)
+    QTest.mouseMove(view, at(view, 1, 3))
+    assert texts[-1] == "b: median 3, half of the values from 2.5 to 3.5, 2 points"
+
+
+def test_plot_dialog_knows_names_and_boxes(window, monkeypatch):
+    table_editor(window, who=["a", "b"], v=[1.0, 2.0], w=[3.0, 4.0])
+    dialog = dialogs.PlotDialog(window.ctx, window)
+    assert dialog.x.currentData() == "who" and dialog.style_.currentData() == "bars"
+    dialog.x.set_value("v")
+    dialog.style_.set_value("box")
+    dialog.style_.chosen.emit("box")
+    assert dialog.x.currentData() is None and dialog.x.currentText() == "One box for each column"
+    assert dialog.chosen() == ["v", "w"]
+    dialog.accept()
+    assert [t.shape for t in window.ctx.project.graphs[0].panels[0].traces] == ["box", "box"]
+
+
+def test_matrix_from_columns_then_operation_and_profile(window):
+    x, y = np.meshgrid(np.arange(12.0), np.arange(8.0))
+    table_editor(window, x=x.ravel(), y=y.ravel(), z=(x + 10 * y).ravel())
+    dialog = dialogs.MatrixDialog(window.ctx, window)
+    dialog.accept()
+    settle(window)
+    assert window.ctx.project.matrices[0].values.shape == (8, 12) and window.ctx.item.panels[0].traces[0].kind == "image"
+    editor = window.workspace.editor(window.ctx.item_id)
+    view = editor.view
+    view.grab()
+    texts = []
+    view.hovered.connect(texts.append)
+    QTest.mouseMove(view, at(view, 3, 4))
+    assert texts[-1].endswith("z = 43")
+    assert editor.modes["profile"].isVisible()
+    for end in ((9, 2), (9, 6)):
+        editor.set_mode("profile")
+        drag(view, at(view, 1, 2), at(view, *end))
+        settle(window)
+        assert window.ctx.item.panels[0].traces[0].kind == "xy"
+        window.open_item(window.ctx.project.graphs[0].id)
+        settle(window)
+        view.grab()
+    assert len(window.ctx.project.tables) == 2 and len(window.ctx.project.graphs) == 2
+    profile = window.ctx.project.tables[1].columns
+    assert profile[3].values == pytest.approx(profile[1].values + 10 * profile[2].values, abs=1e-6)
+    window.actions_["matrix:gradient"].trigger()
+    settle(window)
+    page = next(p for p in window.properties.pages.values() if p.isVisibleTo(window.properties))
+    page._calculate()
+    assert window.ctx.project.matrices[1].values == pytest.approx(np.full((8, 12), np.hypot(1, 10)))
+
+
+def test_every_matrix_operation_from_the_panel(window, messages):
+    window.session.new_matrix("M", np.random.default_rng(0).random((9, 11)))
+    settle(window)
+    for key in matrix_operations():
+        window.open_item(window.ctx.project.matrices[0].id)
+        settle(window)
+        window.actions_[f"matrix:{key}"].trigger()
+        page = next(p for p in window.properties.pages.values() if p.isVisibleTo(window.properties))
+        assert page.operation.currentData() == key
+        page._calculate()
+    assert not [m for m in messages if m[0] == "error"]
+    assert len(window.ctx.project.matrices) == 1 + len(matrix_operations())
+
+
+def matrix_operations():
+    from plotessa.analysis.matrices import MATRIX_OPERATIONS
+
+    return list(MATRIX_OPERATIONS)

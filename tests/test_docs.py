@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from plotessa.analysis import models
+from plotessa.analysis.matrices import MATRIX_OPERATIONS
 from plotessa.analysis.operations import OPERATIONS
 from plotessa.core.expressions import CONSTANTS
 from plotessa.io.readers import FILTERS
@@ -24,7 +25,7 @@ def test_examples_in_the_guide_run(capsys):
 
 def test_guide_names_everything():
     text = (DOCS / "guide.md").read_text("utf-8")
-    wanted = {m.key for m in models.CATALOGUE} | {"poly", "multi_peak"} | set(OPERATIONS)
+    wanted = {m.key for m in models.CATALOGUE} | {"poly", "multi_peak"} | set(OPERATIONS) | set(MATRIX_OPERATIONS)
     wanted |= {k for k in CONSTANTS if k not in ("nan", "inf")} | {s for g in FILTERS.values() for s in g} - {".jpeg", ".tiff"}
     assert [w for w in sorted(wanted) if f"`{w}`" not in text] == []
 

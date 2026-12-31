@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from plotessa import APP_NAME, REPOSITORY, i18n
+from plotessa.analysis.matrices import MATRIX_OPERATIONS
 from plotessa.analysis.operations import OPERATIONS
 from plotessa.core.model import Fit, Graph, Matrix, Note, Script, Table
 from plotessa.examples import EXAMPLES
@@ -347,6 +348,7 @@ class MainWindow(QMainWindow):
         a(m, "New table", self.new_table, "Ctrl+T", "table")
         a(m, "Add column", lambda: self._table_do("add_column"), icon="plus")
         a(m, "Add calculated column…", lambda: self._table_do("add_formula"), "Ctrl+Shift+F", "formula")
+        a(m, "Matrix from columns…", self.new_matrix, icon="matrix")
         m.addSeparator()
         a(m, "New note", self.new_note, icon="note")
 
@@ -356,6 +358,7 @@ class MainWindow(QMainWindow):
         a(m, "Add function…", self.properties.graph_page._add_function)
         a(m, "Add text…", lambda: self._graph_do(lambda v: v.add_text(self.ctx.panel)), icon="text")
         a(m, "Stack curves…", self.stack_curves)
+        a(m, "Measure with cursors", lambda: self._editor(GraphEditor).set_mode("cursors"), "Ctrl+J", "cursors")
         m.addSeparator()
         a(m, "Show all data", lambda: self._graph_do(lambda v: v.autoscale()), "Ctrl+0", "autoscale")
         a(m, "Copy as picture", lambda: self._graph_do(lambda v: v.copy_picture()), "Ctrl+Shift+C")
@@ -370,6 +373,9 @@ class MainWindow(QMainWindow):
             if op.group not in groups:
                 groups[op.group] = m.addMenu(tr(op.group))
             a(groups[op.group], op.label, lambda k=op.key: self._operation(k), key=f"op:{op.key}")
+        matrices = m.addMenu(tr("Matrices"))
+        for op in MATRIX_OPERATIONS.values():
+            a(matrices, op.label, lambda k=op.key: self._matrix_operation(k), key=f"matrix:{op.key}")
 
         m = bar.addMenu(tr("&Scripts"))
         a(m, "New script", self.new_script, icon="script")
@@ -491,11 +497,15 @@ class MainWindow(QMainWindow):
         undo.setText(tr("Undo") + (f": {tr(project.undo_label)}" if project.undo_label else ""))
         redo.setText(tr("Redo") + (f": {tr(project.redo_label)}" if project.redo_label else ""))
         is_graph, is_table = isinstance(item, Graph), isinstance(item, Table)
-        for key in ("Add data…", "Add function…", "Add text…", "Stack curves…", "Show all data", "Copy as picture"):
+        for key in ("Add data…", "Add function…", "Add text…", "Stack curves…", "Measure with cursors", "Show all data",
+                    "Copy as picture"):
             self.actions_[key].setEnabled(is_graph)
         for key in ("Add column", "Add calculated column…"):
             self.actions_[key].setEnabled(is_table)
         self.actions_["New graph…"].setEnabled(any(t.columns for t in project.tables))
+        self.actions_["Matrix from columns…"].setEnabled(any(sum(not c.is_text for c in t.columns) > 2 for t in project.tables))
+        for key in MATRIX_OPERATIONS:
+            self.actions_[f"matrix:{key}"].setEnabled(bool(project.matrices))
         self.actions_["Export…"].setEnabled(isinstance(item, (Graph, Table, Matrix)))
         for key in ("Rename", "Duplicate", "Delete item"):
             self.actions_[key].setEnabled(item is not None)
@@ -544,6 +554,15 @@ class MainWindow(QMainWindow):
         self.show_tool(self.analysis)
         self.analysis.choose(key)
 
+    def _matrix_operation(self, key: str) -> None:
+        """For the matrix that is open, or drawn on the open graph, or the last one."""
+        item = self.ctx.item
+        if not isinstance(item, Matrix):
+            drawn = [t.matrix for _, t in item.traces() if t.kind == "image"] if isinstance(item, Graph) else []
+            self.open_item(drawn[0] if drawn else self.ctx.project.matrices[-1].id)
+        self.show_tool(self.properties)
+        self.properties.pages[Matrix].choose(key)
+
     def _editor(self, kind):
         editor = self.workspace.editor(self.ctx.item_id)
         return editor if isinstance(editor, kind) else None
@@ -586,6 +605,9 @@ class MainWindow(QMainWindow):
     def new_graph(self) -> None:
         table = self.ctx.item.name if isinstance(self.ctx.item, Table) else None
         dialogs.PlotDialog(self.ctx, self, table=table).exec()
+
+    def new_matrix(self) -> None:
+        dialogs.MatrixDialog(self.ctx, self).exec()
 
     def uncertainty(self) -> None:
         dialog = dialogs.UncertaintyDialog(self.ctx, self)
