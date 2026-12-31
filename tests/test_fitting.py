@@ -224,3 +224,25 @@ def test_simulation_leaves_fixed_parameters_alone():
     assert simulation.stderr[1] == 0 and not simulation.covariance[1].any() and "q" not in simulation.stats["intervals"]
     with pytest.raises(fitting.FitError):
         fitting.simulate(models.build({"key": "line"}), [0, 1, 2], [0, 1, 2], None, None, simulation, [False] * 2, [], 3)
+
+
+@pytest.mark.parametrize("key", [m.key for m in models.CATALOGUE])
+def test_units_and_number_of_points_do_not_matter(key):
+    """Signals of 1e-12 or times of 1e6, 25 or 40 000 points: always the same curve."""
+    rng = np.random.default_rng(4)
+    model = models.build({"key": key})
+    for n, x_unit, y_unit in ((25, 1e6, 1e-12), (2500, 1e-9, 1e5), (2500, 1e6, 1e5), (40_000, 1.0, 1e-12)):
+        x = np.sort(rng.uniform(0.05, 10, n))
+        clean = model(x, *TRUTH[key])
+        noise = 0.01 * (np.ptp(clean) or 1)
+        y = clean + rng.normal(0, noise, n)
+        order = rng.permutation(n)
+        r = fit(model, x[order] * x_unit, y[order] * y_unit)
+        assert r.stats["rss"] <= 1.02 * np.sum((y - clean) ** 2) * y_unit**2, (n, x_unit, y_unit)
+
+
+def test_few_periods_in_many_points():
+    """The frequency was looked for in steps too large when there were many points."""
+    x = np.arange(200_000) / 1e4
+    y = np.sin(x) + np.random.default_rng(1).normal(0, 0.1, len(x))
+    assert fit(models.build({"key": "sine"}), x, y).values[:2] == pytest.approx([1, 1], abs=2e-3)

@@ -25,7 +25,7 @@ from plotessa.core.numbers import format_number
 from plotessa.i18n import tr
 from plotessa.ui import icons, theme
 from plotessa.ui.context import Context
-from plotessa.ui.widgets import popup, tool
+from plotessa.ui.widgets import plain_tip, popup, tool
 
 SPARE_ROWS, SPARE_COLUMNS = 40, 2
 
@@ -82,6 +82,8 @@ class TableModel(QAbstractTableModel):
         return len(self._table.columns) + SPARE_COLUMNS
 
     def flags(self, index):
+        if not index.isValid():
+            return Qt.ItemFlag.NoItemFlags
         base = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
         if index.column() < len(self._table.columns) and self._table.columns[index.column()].formula:
             return base
@@ -127,7 +129,7 @@ class TableModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.ToolTipRole:
             parts = [column.label, f"= {column.formula}" if column.formula else "", uncertainty_text(self._table, column),
                      column.comment, tr(column.error) if column.error else ""]
-            return "\n".join(p for p in parts if p)
+            return plain_tip("\n".join(p for p in parts if p))
         if role == Qt.ItemDataRole.ForegroundRole and column.error:
             return QColor(theme.current.error)
         return None
@@ -347,13 +349,13 @@ class TableEditor(QWidget):
     def _keep_or_select(self, header, position, vertical: bool) -> int:
         index = header.logicalIndexAt(position)
         chosen = self.selected_rows() if vertical else self.selected_columns()
-        if index not in chosen:
+        if index >= 0 and index not in chosen:
             (self.grid.selectRow if vertical else self.select_column)(index)
         return index
 
     def _column_menu(self, position) -> None:
         index = self._keep_or_select(self.grid.horizontalHeader(), position, False)
-        if index >= len(self.table.columns):
+        if not 0 <= index < len(self.table.columns):  # -1: beside the last column
             return
         session, table = self.ctx.session, self.table
         names = [table.columns[c].name for c in self.selected_columns()]

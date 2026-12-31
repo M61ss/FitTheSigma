@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy import signal, special
+import scipy  # loaded in parts, when first used
 
 from plotessa.core.errors import PlotessaError
 from plotessa.core.expressions import free_parameters, parse
@@ -53,26 +53,28 @@ def _exp_guess(x, y):
     """y = y0 + A exp(-x/tau), from the integral equation y = y0' - (1/tau) * integral(y)."""
     xs, ys, first, last = _edges(x, y)
     span = float(np.ptp(xs)) or 1.0
+    size = float(np.abs(ys).max()) or 1.0
+    u, v = (xs - xs[0]) / span, ys / size  # the units must not matter: 1e6 next to 1e-12 would spoil the solution
     try:
-        integral = np.concatenate([[0], np.cumsum(np.diff(xs) * (ys[1:] + ys[:-1]) / 2)])
-        design = np.column_stack([integral, xs, np.ones_like(xs)])
-        rate = -np.linalg.lstsq(design, ys, rcond=None)[0][0]
-        if not np.isfinite(rate) or rate == 0 or abs(rate) * span > 1e3 or abs(rate) * span < 1e-3:
+        integral = np.concatenate([[0], np.cumsum(np.diff(u) * (v[1:] + v[:-1]) / 2)])
+        rate = -np.linalg.lstsq(np.column_stack([integral, u, np.ones_like(u)]), v, rcond=None)[0][0]
+        if not np.isfinite(rate) or not 1e-3 <= abs(rate) <= 1e3:
             raise ValueError
     except (ValueError, np.linalg.LinAlgError):
-        rate = 3.0 / span
-    basis = np.exp(np.clip(-xs * rate, -700, 700))
-    amplitude, offset = np.linalg.lstsq(np.column_stack([basis, np.ones_like(xs)]), ys, rcond=None)[0]
+        rate = 3.0
+    basis = np.exp(np.clip(-u * rate, -700, 700))
+    amplitude, offset = np.linalg.lstsq(np.column_stack([basis, np.ones_like(u)]), v, rcond=None)[0] * size
+    amplitude *= np.exp(np.clip(xs[0] / span * rate, -700, 700))  # its value at x = 0
     if not np.isfinite(amplitude):
         amplitude, offset = first - last, last
-    return [float(amplitude), float(1 / rate), float(offset)]
+    return [float(amplitude), float(span / rate), float(offset)]
 
 
 def _peak(x, y):
     """Baseline, signed height, centre and full width at half maximum."""
     xs, ys, first, last = _edges(x, y)
     window = max(3, len(ys) // 40 * 2 + 1)
-    smooth = signal.savgol_filter(ys, window, 1) if len(ys) > window else ys
+    smooth = scipy.signal.savgol_filter(ys, window, 1) if len(ys) > window else ys
     base = float(np.median([first, last]))
     k = int(np.argmax(np.abs(smooth - base)))
     height = float(smooth[k] - base)
@@ -91,15 +93,22 @@ def _sine_guess(x, y):
     xs, ys, *_ = _edges(x, y)
     offset = float(np.mean(ys))
     span = float(np.ptp(xs)) or 1.0
-    # Least-squares periodogram: works for uneven sampling too.
-    step = np.median(np.diff(xs)) if len(xs) > 1 else span
-    top = np.pi / step if step > 0 else 2 * np.pi * len(xs) / span
-    omegas = np.linspace(0.5 * np.pi / span, min(top, 2 * np.pi * len(xs) / span), min(20 * len(xs) + 200, 5000))
     centered = ys - offset
-    if np.allclose(centered, 0):
+    if np.ptp(ys) <= 1e-12 * np.abs(ys).max():
         return [1.0, 2 * np.pi / span, 0.0, offset]
-    thin = slice(None, None, max(1, len(xs) // 4000))
-    power = signal.lombscargle(xs[thin], centered[thin], omegas)
+    if len(xs) <= 1000:  # least-squares periodogram: works for uneven sampling too
+        step = np.median(np.diff(xs)) if len(xs) > 1 else span
+        top = np.pi / step if step > 0 else 2 * np.pi * len(xs) / span
+        omegas = np.linspace(0.5 * np.pi / span, min(top, 2 * np.pi * len(xs) / span), 20 * len(xs) + 200)
+        power = scipy.signal.lombscargle(xs, centered, omegas)
+    else:  # the same steps between frequencies would take too long: Fourier transform on an even grid
+        size = min(len(xs), 2**20)
+        cell = np.minimum(((xs - xs[0]) * (size / span)).astype(int), size - 1)
+        count = np.bincount(cell, minlength=size)
+        filled = np.flatnonzero(count)
+        even = np.interp(np.arange(size), filled, np.bincount(cell, centered, size)[filled] / count[filled])
+        power = np.abs(np.fft.rfft(even, 4 * size))[1 : 2 * size]
+        omegas = np.arange(1, 2 * size) * (0.5 * np.pi / span)
     omega = float(omegas[int(np.argmax(power))])
     design = np.column_stack([np.sin(omega * xs), np.cos(omega * xs), np.ones_like(xs)])
     s, c, offset = np.linalg.lstsq(design, ys, rcond=None)[0]
@@ -107,25 +116,44 @@ def _sine_guess(x, y):
 
 
 def _damped_guess(x, y):
+    """Try some decay times around the best frequency: for each, the other parameters are a linear problem."""
     a, omega, phi, offset = _sine_guess(x, y)
     xs, ys, *_ = _edges(x, y)
-    parts = np.array_split(np.arange(len(xs)), 4)
-    if len(xs) >= 16:
-        start, end = np.std(ys[parts[0]]), np.std(ys[parts[-1]])
-        distance = np.mean(xs[parts[-1]]) - np.mean(xs[parts[0]])
-        if start > end > 0:
-            tau = float(distance / np.log(start / end))
-            return [float(start * np.sqrt(2) * np.exp(np.mean(xs[parts[0]]) / tau)), tau, omega, phi, offset]
-    return [a, float(np.ptp(xs)) or 1.0, omega, phi, offset]
+    span = float(np.ptp(xs)) or 1.0
+    thin = slice(None, None, max(1, len(xs) // 2000))
+    u, v = xs[thin] - xs[0], ys[thin]
+    best, out = np.inf, [a, span, omega, phi, offset]
+    for w in omega + np.arange(-4, 5) * (0.5 * np.pi / span):
+        for tau in span * np.array([0.1, 0.2, 0.4, 0.8, 2.0]):
+            decay = np.exp(-u / tau)
+            design = np.column_stack([decay * np.sin(w * u), decay * np.cos(w * u), np.ones_like(u)])
+            solution = np.linalg.lstsq(design, v, rcond=None)[0]
+            rss = float(np.sum((v - design @ solution) ** 2))
+            if w > 0 and rss < best:
+                s, c, offset = solution
+                best = rss
+                out = [float(np.hypot(s, c) * np.exp(min(xs[0] / tau, 700))), float(tau), float(w),
+                       float(np.arctan2(c, s) - w * xs[0]), float(offset)]
+    out[3] = float(np.angle(np.exp(1j * out[3])))
+    return out
 
 
 def _power_guess(x, y):
-    ok = (x > 0) & (y * np.sign(np.nanmedian(y) or 1) > 0)
+    """The straight line on log-log axes gives too much weight to small noisy values: try other exponents too."""
+    sign = np.sign(np.nanmedian(y)) or 1.0
+    ok = (x > 0) & (y * sign > 0)
     if ok.sum() < 2:
         return [1.0, 1.0]
-    sign = np.sign(np.nanmedian(y)) or 1.0
-    b, a = np.polyfit(np.log(x[ok]), np.log(np.abs(y[ok])), 1)
-    return [float(sign * np.exp(a)), float(b)]
+    logs, middle = np.log(x[x > 0]), float(np.mean(np.log(x[ok])))
+    straight = np.polyfit(np.log(x[ok]) - middle, np.log(np.abs(y[ok])), 1)[0]
+    best, out = np.inf, [1.0, 1.0]
+    for b in [straight, *np.arange(-5, 5.1, 0.25)]:
+        f = np.exp(np.clip(b * (logs - middle), -300, 300))
+        a = np.sum(f * y[x > 0]) / np.sum(f * f)
+        rss = float(np.sum((y[x > 0] - a * f) ** 2))
+        if rss < best and np.isfinite(scaled := a * np.exp(np.clip(-b * middle, -700, 700))):
+            best, out = rss, [float(scaled), float(b)]
+    return out
 
 
 def _log_guess(x, y):
@@ -171,8 +199,8 @@ def lorentzian(x, height, center, width):
 
 
 def voigt(x, height, center, sigma, gamma):
-    peak = special.voigt_profile(0.0, abs(sigma), abs(gamma))
-    return height * special.voigt_profile(x - center, abs(sigma), abs(gamma)) / peak
+    peak = scipy.special.voigt_profile(0.0, abs(sigma), abs(gamma))
+    return height * scipy.special.voigt_profile(x - center, abs(sigma), abs(gamma)) / peak
 
 
 def _hill(x, base, top, k, n):
@@ -216,7 +244,7 @@ CATALOGUE: list[Model] = [
     Model("log", "Logarithm", "a ln(x) + b", ["a", "b"],
           lambda x, a, b: a * np.log(np.where(x > 0, x, np.nan)) + b, _log_guess, "Growth"),
     Model("sigmoid", "Sigmoid", "y_0 + A / (1 + e^{-(x-x_0)/w})", ["y0", "A", "x0", "w"],
-          lambda x, c, a, m, w: c + a * special.expit((x - m) / w), _sigmoid_guess, "Growth"),
+          lambda x, c, a, m, w: c + a * scipy.special.expit((x - m) / w), _sigmoid_guess, "Growth"),
     Model("hill", "Hill", "y_0 + (y_1-y_0) x^n / (k^n + x^n)", ["y0", "y1", "k", "n"], _hill, _hill_guess,
           "Growth", ("k",)),
 ]
@@ -273,7 +301,7 @@ def multi_peak(shape: str, count: int, baseline: int = 0) -> Model:
         remaining = ys - base
         noise = max(3, len(xs) // 60 * 2 + 1)
         if len(xs) > noise:
-            remaining = signal.savgol_filter(remaining, noise, 1)
+            remaining = scipy.signal.savgol_filter(remaining, noise, 1)
         peaks = []
         for _ in range(count):  # take the tallest, subtract it, repeat
             top = int(np.argmax(remaining))
@@ -315,7 +343,14 @@ def custom(expression: str) -> Model:
 
 def build(spec: dict) -> Model:
     """Make a model from its saved description, e.g. {"key": "poly", "degree": 2}."""
-    key = spec.get("key", "")
+    try:
+        return _build(spec)
+    except (TypeError, ValueError, OverflowError) as exc:  # only a damaged file can get here
+        raise PlotessaError("The description of the fit function is damaged") from exc
+
+
+def _build(spec: dict) -> Model:
+    key = str(spec.get("key", ""))
     if key == "poly":
         model = polynomial(spec.get("degree", 2))
     elif key == "multi_peak":

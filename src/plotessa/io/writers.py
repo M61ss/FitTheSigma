@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import csv
-from datetime import datetime, timedelta
+import math
+import re
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +13,8 @@ import numpy as np
 from plotessa.core import times
 from plotessa.core.errors import PlotessaError
 from plotessa.core.model import Column, Matrix, Table
+
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")  # not allowed in Excel files
 
 
 def _timed(column: Column, dates: bool) -> list:
@@ -37,41 +41,45 @@ def _columns(table: Table, dates: bool = False) -> list[tuple[str, np.ndarray | 
 def write_table(table: Table, path: str | Path, decimal: str = ".") -> Path:
     path = Path(path)
     columns = _columns(table, path.suffix.lower() == ".xlsx")
-    rows = range(table.rows)
     try:
         if path.suffix.lower() == ".xlsx":
             import openpyxl
+            from openpyxl.cell import WriteOnlyCell
 
             book = openpyxl.Workbook(write_only=True)
             sheet = book.create_sheet("".join(ch for ch in table.name if ch not in r"[]:*?/\\")[:31] or "Data")
-            sheet.append([name for name, _ in columns])
-            for i in rows:
-                sheet.append([_excel(v[i]) for _, v in columns])
+
+            def cell(value):
+                if not isinstance(value, str):
+                    return value
+                out = WriteOnlyCell(sheet, _CONTROL.sub("", value)[:32767])
+                out.data_type = "s"  # a text that begins with "=" must not become a formula
+                return out
+
+            sheet.append([cell(name) for name, _ in columns])
+            for row in zip(*(map(cell, _excel(v)) for _, v in columns)):
+                sheet.append(row)
             book.save(path)
         else:
             delimiter = "\t" if path.suffix.lower() in (".txt", ".tsv", ".dat") else ";" if decimal == "," else ","
             with path.open("w", newline="", encoding="utf-8-sig") as stream:
                 writer = csv.writer(stream, delimiter=delimiter)
                 writer.writerow([name for name, _ in columns])
-                for i in rows:
-                    writer.writerow([_cell(v[i], decimal) for _, v in columns])
+                writer.writerows(zip(*(_cells(v, decimal) for _, v in columns)))
     except PermissionError:
         raise PlotessaError(f"{path.name} cannot be written. Is it open in another program?") from None
     return path
 
 
-def _excel(value):
-    if value is None or isinstance(value, (str, datetime, timedelta)):
-        return value
-    return float(value) if np.isfinite(value) else None
+def _excel(values) -> list:
+    values = values.tolist() if isinstance(values, np.ndarray) else values
+    return [None if isinstance(v, float) and not math.isfinite(v) else v for v in values]
 
 
-def _cell(value, decimal: str) -> str:
-    if isinstance(value, str):
-        return value
-    if np.isnan(value):
-        return ""
-    return repr(float(value)).replace(".", decimal)
+def _cells(values, decimal: str) -> list[str]:
+    values = values.tolist() if isinstance(values, np.ndarray) else values
+    out = [v if isinstance(v, str) else "" if v != v else repr(v) for v in values]
+    return out if decimal == "." else [t if isinstance(v, str) else t.replace(".", decimal) for t, v in zip(out, values)]
 
 
 def write_matrix(matrix: Matrix, path: str | Path) -> Path:

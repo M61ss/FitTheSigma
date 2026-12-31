@@ -19,6 +19,7 @@ CALENDAR = (-62_135_596_800, 253_402_300_799)  # from year 1 to 9999
 _CLOCK = r"(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?(?:\s*([AaPp])\.?[Mm]\.?)?"
 _ZONE = r"\s*(Z|[+-]\d{2}:?\d{2})?"
 _ISO = re.compile(rf"(\d{{4}})[-/.](\d{{1,2}})[-/.](\d{{1,2}})(?:[T\s,]+{_CLOCK}{_ZONE})?$")
+_PLAIN = re.compile(r"\d{4}-\d\d-\d\d([T ]\d\d:\d\d(:\d\d(\.\d{1,6})?)?)?")  # what NumPy reads by itself
 _LOCAL = re.compile(rf"(\d{{1,2}})([-/.])(\d{{1,2}})\2(\d{{4}}|\d{{2}})(?:[T\s,]+{_CLOCK}{_ZONE})?$")
 _DURATION = re.compile(r"([-+−]?)(\d+):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?(?:\s*([AaPp])\.?[Mm]\.?)?$")
 
@@ -79,6 +80,17 @@ def looks_like_time(text: str) -> bool:
     return parse_date(text) is not None or parse_date(text, True) is not None or parse_duration(text) is not None
 
 
+def _iso(cells: list[str], filled: list[int]) -> np.ndarray | None:
+    """Seconds of dates such as 2026-01-31 14:05:00, all at once; None if one is written in another way."""
+    chosen = [cells[i].strip() for i in filled]
+    if not all(map(_PLAIN.fullmatch, chosen)):
+        return None
+    try:
+        return np.array(chosen, "datetime64[us]").astype(np.int64) / 1e6
+    except ValueError:
+        return None
+
+
 def read_column(cells: list[str], missing=frozenset({""})) -> tuple[str, np.ndarray] | None:
     """Kind and seconds of a column of texts, if every filled cell is a date or a duration.
 
@@ -94,13 +106,22 @@ def read_column(cells: list[str], missing=frozenset({""})) -> tuple[str, np.ndar
         out[filled] = values
         return out
 
-    durations = [parse_duration(cells[i]) for i in filled]
-    if None not in durations:
+    def every(function):
+        """The function on all filled cells, or None as soon as one is refused."""
+        out = []
+        for i in filled:
+            if (value := function(cells[i])) is None:
+                return None
+            out.append(value)
+        return out
+
+    if (iso := _iso(cells, filled)) is not None:
+        return "date", spread(iso)
+    if durations := every(parse_duration):
         return "time", spread(durations)
     best = None
     for month_first in (False, True):
-        found = [_date(cells[i], month_first) for i in filled]
-        if None in found:
+        if (found := every(lambda c, m=month_first: _date(c, m))) is None:
             continue
         values = np.array([v for v, _ in found])
         offsets = [o for _, o in found]

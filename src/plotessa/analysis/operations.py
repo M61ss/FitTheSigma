@@ -10,8 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy import interpolate, ndimage, signal, sparse, stats
-from scipy.sparse.linalg import spsolve
+import scipy  # loaded in parts, when first used
 
 from plotessa.core.errors import PlotessaError
 
@@ -147,13 +146,13 @@ def smooth(d, method, window, order):
     if method == "savgol":
         if order >= window:
             raise PlotessaError("The window must be larger than the polynomial order")
-        out = signal.savgol_filter(y, window, order)
+        out = scipy.signal.savgol_filter(y, window, order)
     elif method == "average":
-        out = ndimage.uniform_filter1d(y, window, mode="nearest")
+        out = scipy.ndimage.uniform_filter1d(y, window, mode="nearest")
     elif method == "gauss":
-        out = ndimage.gaussian_filter1d(y, window / 4, mode="nearest")
+        out = scipy.ndimage.gaussian_filter1d(y, window / 4, mode="nearest")
     else:
-        out = ndimage.median_filter(y, window, mode="nearest")
+        out = scipy.ndimage.median_filter(y, window, mode="nearest")
     return _xy(d, x, out, f"{d.y_name} smoothed")
 
 
@@ -172,9 +171,9 @@ def frequency_filter(d, kind, low, high, order):
     top = high if kind.startswith("band") else low
     if low <= 0 or top >= rate / 2 or (kind.startswith("band") and low >= high):
         raise PlotessaError(f"Cutoffs must rise and lie between 0 and {rate / 2:.4g} (half the sampling rate)")
-    sos = signal.butter(order, cut, kind, fs=rate, output="sos")
+    sos = scipy.signal.butter(order, cut, kind, fs=rate, output="sos")
     try:
-        out = signal.sosfiltfilt(sos, y)
+        out = scipy.signal.sosfiltfilt(sos, y)
     except ValueError as exc:
         raise PlotessaError("There are too few points for this filter order") from exc
     return _xy(d, x, out, f"{d.y_name} filtered")
@@ -193,7 +192,7 @@ def fft(d, output, window, remove_mean):
     step = spacing(x)
     if remove_mean:
         y = y - y.mean()
-    w = np.ones(len(y)) if window == "none" else signal.get_window(window, len(y))
+    w = np.ones(len(y)) if window == "none" else scipy.signal.get_window(window, len(y))
     spectrum = np.fft.rfft(y * w)
     frequency = np.fft.rfftfreq(len(y), step)
     amplitude = 2 * np.abs(spectrum) / w.sum()
@@ -223,8 +222,8 @@ def correlate(d):
     step = spacing(d.x)
     a, b = d.y - d.y.mean(), d.second - d.second.mean()
     scale = np.sqrt(np.sum(a * a) * np.sum(b * b)) or 1.0
-    c = signal.correlate(b, a, "full") / scale
-    lag = signal.correlation_lags(len(b), len(a)) * step
+    c = scipy.signal.correlate(b, a, "full") / scale
+    lag = scipy.signal.correlation_lags(len(b), len(a)) * step
     return Output([("Delay", d.x_unit, lag), ("Correlation", "", c)],
                   {"Delay at maximum": float(lag[int(np.argmax(c))]), "Maximum": float(c.max())}, "line")
 
@@ -240,7 +239,7 @@ def derivative(d, smooth):
     if len(x) < 3:
         raise PlotessaError("At least three different x values are needed")
     if smooth >= 5:
-        y = signal.savgol_filter(y, min(smooth | 1, len(y) if len(y) % 2 else len(y) - 1), 2)
+        y = scipy.signal.savgol_filter(y, min(smooth | 1, len(y) if len(y) % 2 else len(y) - 1), 2)
     return _xy(d, x, np.gradient(y, x), f"d{d.y_name}/d{d.x_name}", per(d.y_unit, d.x_unit))
 
 
@@ -271,11 +270,11 @@ def interpolate_(d, method, points):
     if method == "linear":
         out = np.interp(grid, x, y)
     elif method == "cubic":
-        out = interpolate.CubicSpline(x, y)(grid)
+        out = scipy.interpolate.CubicSpline(x, y)(grid)
     elif method == "pchip":
-        out = interpolate.PchipInterpolator(x, y)(grid)
+        out = scipy.interpolate.PchipInterpolator(x, y)(grid)
     else:
-        out = interpolate.make_smoothing_spline(x, y)(grid)
+        out = scipy.interpolate.make_smoothing_spline(x, y)(grid)
     return _xy(d, grid, out, f"{d.y_name} interpolated")
 
 
@@ -333,12 +332,22 @@ def baseline(d, method, stiffness, degree):
         n = len(y)
         if n < 5:
             raise PlotessaError("At least five points are needed")
-        second = sparse.diags_array([np.ones(n - 2), -2 * np.ones(n - 2), np.ones(n - 2)], offsets=[0, 1, 2],
-                                    shape=(n - 2, n))
-        penalty = 10.0**stiffness * (second.T @ second)
+        # The penalty is the sum of the squared second differences: a matrix with five diagonals.
+        bands = np.zeros((5, n))
+        bands[2, :-2] += 1
+        bands[2, 1:-1] += 4
+        bands[2, 2:] += 1
+        bands[1, 1:-1] -= 2
+        bands[1, 2:] -= 2
+        bands[3, :-2] -= 2
+        bands[3, 1:-1] -= 2
+        bands[0, 2:] = bands[4, :-2] = 1
+        bands *= 10.0**stiffness
         weights = np.ones(n)
         for _ in range(20):
-            base = spsolve(sparse.csc_array(sparse.diags_array(weights) + penalty), weights * y)
+            system = bands.copy()
+            system[2] += weights
+            base = scipy.linalg.solve_banded((2, 2), system, weights * y)
             updated = np.where(y > base, 0.01, 0.99)
             if np.array_equal(updated, weights):
                 break
@@ -358,19 +367,20 @@ def baseline(d, method, stiffness, degree):
 def peaks(d, prominence, distance, negative):
     x, y = ascending(d)
     z = -y if negative else y
-    found, _ = signal.find_peaks(z, prominence=max(prominence / 100 * np.ptp(z), 1e-300), distance=distance)
+    found, _ = scipy.signal.find_peaks(z, prominence=max(prominence / 100 * np.ptp(z), 1e-300), distance=distance)
     if not len(found):
         raise PlotessaError("No peaks found. Try a smaller prominence.")
-    _, _, left, right = signal.peak_widths(z, found, 0.5)
+    _, _, left, right = scipy.signal.peak_widths(z, found, 0.5)
     index = np.arange(len(x))
     width = np.interp(right, index, x) - np.interp(left, index, x)
     # The vertex of the parabola through three points is finer than the sampling.
-    center, height = x[found].astype(float), y[found].astype(float)
-    for i, k in enumerate(found):
-        a, b, _ = np.polyfit(x[k - 1 : k + 2] - x[k], y[k - 1 : k + 2], 2)
-        if a and abs(shift := -b / (2 * a)) <= max(x[k + 1] - x[k], x[k] - x[k - 1]):
-            center[i] = x[k] + shift
-            height[i] = y[k] - b * b / (4 * a)
+    before, after = x[found] - x[found - 1], x[found + 1] - x[found]
+    rise, fall = (y[found] - y[found - 1]) / before, (y[found + 1] - y[found]) / after
+    a, b = (fall - rise) / (before + after), (rise * after + fall * before) / (before + after)
+    shift = -b / (2 * a)
+    fine = np.abs(shift) <= np.maximum(before, after)
+    center = np.where(fine, x[found] + shift, x[found])
+    height = np.where(fine, y[found] - b * b / (4 * a), y[found])
     return Output([(d.x_name, d.x_unit, center), (d.y_name, d.y_unit, height), ("Width", d.x_unit, width)],
                   {"Peaks": len(found)}, "points")
 
@@ -418,12 +428,12 @@ def describe(d):
     y = d.y
     q1, median, q3 = np.percentile(y, [25, 50, 75])
     numbers = {"Points": len(y), "Mean": float(y.mean()), "Standard deviation": float(y.std(ddof=1)),
-               "Error of the mean": float(stats.sem(y)), "Median": float(median), "Minimum": float(y.min()),
+               "Error of the mean": float(scipy.stats.sem(y)), "Median": float(median), "Minimum": float(y.min()),
                "Maximum": float(y.max()), "First quartile": float(q1), "Third quartile": float(q3),
                "RMS": float(np.sqrt(np.mean(y**2)))}
     if np.ptp(y) > 0 and len(y) > 3:
-        numbers["Skewness"] = float(stats.skew(y))
-        numbers["Kurtosis"] = float(stats.kurtosis(y))
+        numbers["Skewness"] = float(scipy.stats.skew(y))
+        numbers["Kurtosis"] = float(scipy.stats.kurtosis(y))
     return Output(numbers=numbers)
 
 
@@ -440,14 +450,14 @@ def weighted_mean(d):
     chi2 = float(np.sum(w * (y - mean) ** 2))
     dof = len(y) - 1
     return Output(numbers={"Points": len(y), "Weighted mean": mean, "Uncertainty": float(1 / np.sqrt(np.sum(w))),
-                           "χ²": chi2, "Degrees of freedom": dof, "p-value": float(stats.chi2.sf(chi2, dof))})
+                           "χ²": chi2, "Degrees of freedom": dof, "p-value": float(scipy.stats.chi2.sf(chi2, dof))})
 
 
 @operation("correlation", "Linear correlation", "Statistics", help="Pearson and Spearman coefficients of x and y.")
 def correlation(d):
     if len(d.x) < 3 or np.ptp(d.x) == 0 or np.ptp(d.y) == 0:
         raise PlotessaError("Correlation needs at least three points that vary on both axes")
-    r, s = stats.pearsonr(d.x, d.y), stats.spearmanr(d.x, d.y)
+    r, s = scipy.stats.pearsonr(d.x, d.y), scipy.stats.spearmanr(d.x, d.y)
     return Output(numbers={"Points": len(d.x), "Pearson r": float(r.statistic), "p-value (Pearson)": float(r.pvalue),
                            "Spearman ρ": float(s.statistic), "p-value (Spearman)": float(s.pvalue)})
 
@@ -457,7 +467,7 @@ def correlation(d):
 def t_test(d, expected):
     if np.ptp(d.y) == 0:
         raise PlotessaError("All values are equal, so the test is not defined")
-    r = stats.ttest_1samp(d.y, expected)
+    r = scipy.stats.ttest_1samp(d.y, expected)
     low, high = r.confidence_interval(0.95)
     return Output(numbers={"Mean": float(d.y.mean()), "Expected mean": expected, "t": float(r.statistic),
                            "Degrees of freedom": int(r.df), "p-value": float(r.pvalue),
@@ -471,9 +481,9 @@ def t_test(d, expected):
            needs_second=True, help="Do two samples come from the same distribution?")
 def compare(d, test):
     a, b = d.y, d.second
-    result = {"welch": lambda: stats.ttest_ind(a, b, equal_var=False), "paired": lambda: stats.ttest_rel(a, b),
-              "mannwhitney": lambda: stats.mannwhitneyu(a, b), "ks": lambda: stats.ks_2samp(a, b),
-              "levene": lambda: stats.levene(a, b)}[test]()
+    result = {"welch": lambda: scipy.stats.ttest_ind(a, b, equal_var=False), "paired": lambda: scipy.stats.ttest_rel(a, b),
+              "mannwhitney": lambda: scipy.stats.mannwhitneyu(a, b), "ks": lambda: scipy.stats.ks_2samp(a, b),
+              "levene": lambda: scipy.stats.levene(a, b)}[test]()
     return Output(numbers={f"Mean of {d.y_name}": float(a.mean()), f"Mean of {d.second_name}": float(b.mean()),
                            "Statistic": float(result.statistic), "p-value": float(result.pvalue)})
 
@@ -482,5 +492,5 @@ def compare(d, test):
 def normality(d):
     if len(d.y) < 3 or np.ptp(d.y) == 0:
         raise PlotessaError("At least three different values are needed")
-    r = stats.shapiro(d.y[:5000])
+    r = scipy.stats.shapiro(d.y[:5000])
     return Output(numbers={"Points": min(len(d.y), 5000), "W": float(r.statistic), "p-value": float(r.pvalue)})

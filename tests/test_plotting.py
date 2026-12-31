@@ -220,3 +220,46 @@ def test_automatic_label_for_several_curves():
     assert label(1, 4) == "V 300 K, U (V)"
     assert label(3, 4) == "I (A), U (V)"
     assert sp.source.axis_label([Trace(table=sp.project.tables[0].id, x=names[0], y=names[1])], "x") == "t (s)"
+
+
+def test_every_bar_is_drawn_however_many():
+    session = Session()
+    x = np.arange(100_000.0)
+    session.new_table("T", {"x": x, "y": 1 + x / 1e5})
+    for shape in ("bars", "stems"):
+        graph = session.plot("T", "x", "y", shape)
+        image = render(session.project.by_name("graphs", graph), session.source, 72)
+        row = int(image.height() * 0.7)
+        filled = [image.pixelColor(c, row).blue() > image.pixelColor(c, row).red() + 40 for c in range(image.width())]
+        assert sum(filled) > 0.7 * image.width(), shape
+
+
+def test_only_what_changed_is_calculated_again():
+    session = Session()
+    session.new_table("T", {"x": [1.0, 2, 3], "y": [1.0, 4, 9]})
+    session.column("T", "y", uncertainty=0.1)
+    session.add_column("T", "z", formula="2*y")
+    graph = session.plot("T", "x", "z")
+    trace = session.project.graphs[0].panels[0].traces[0]
+    before = session.source.series(trace)
+    session.style(graph, 0, color="c3")
+    assert session.source.series(session.project.graphs[0].panels[0].traces[0]) is before
+    session.column("T", "y", uncertainty=0.2)
+    assert session.source.series(trace).sy == pytest.approx([0.4] * 3)
+    session.set_cells("T", 0, 1, [["5"]])
+    assert session.source.series(trace).y == pytest.approx([10, 8, 18])
+    session.undo()
+    assert session.source.series(session.project.graphs[0].panels[0].traces[0]).y == pytest.approx([2, 8, 18])
+    session.style(graph, 0, offset=1)
+    assert session.source.series(session.project.graphs[0].panels[0].traces[0]).y == pytest.approx([3, 9, 19])
+    session.exclude("T", [0])
+    assert session.source.series(trace).excluded.tolist() == [True, False, False]
+
+
+def test_residuals_disappear_when_x_becomes_text(tmp_path):
+    session = Session()
+    session.new_table("T", {"x": [1.0, 2, 3], "y": [1.0, 2, 3.5]})
+    graph = session.plot("T", "x", "y")
+    session.fit("T", "x", "y", graph=graph, residuals=True)
+    session.set_column("T", "x", ["a", "b", "c"])
+    assert session.export(graph, tmp_path / "a.png").exists()

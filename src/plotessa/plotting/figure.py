@@ -23,6 +23,7 @@ from plotessa.plotting.ticks import Scale, Tick, make_scale, ticks
 U = 20.0  # units per point
 MM = 72 / 25.4 * U  # units per millimetre
 DENSE = 20_000  # above this many visible markers, draw them as a bitmap
+MANY_LINES = 60_000  # a line that wanders more than this is a solid patch: a part of it looks the same
 
 
 @dataclass
@@ -482,8 +483,8 @@ class Figure:
             color = self._color("ink")  # for error bars, which would vanish on bars of the same colour
         elif trace.shape == "stems":
             painter.setPen(self._pen(color, trace.line_width))
-            x, y = px[shown], py[shown]
-            painter.drawLines([QLineF(a, base, a, b) for a, b in zip(x[:DENSE].tolist(), y[:DENSE].tolist())])
+            x, low, high = self._columns(px[shown], py[shown], base)
+            painter.drawLines([QLineF(a, b, a, c) for a, b, c in zip(x.tolist(), low.tolist(), high.tolist())])
         elif trace.line != "none" or trace.fill:
             # Excluded points are skipped, not gaps: the line joins their neighbours.
             joined = slice(None) if faded is None else ~s.excluded
@@ -495,8 +496,15 @@ class Figure:
                     painter.drawPolygon(path)
                 if trace.line != "none":
                     painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.setPen(self._pen(color, trace.line_width, trace.line))
-                    painter.drawPolyline(polygon(lx, ly))
+                    pen = self._pen(color, trace.line_width, trace.line)
+                    if len(lx) > 2000:  # round joins cost a lot, and here nobody can see them
+                        pen.setJoinStyle(Qt.PenJoinStyle.BevelJoin)
+                    painter.setPen(pen)
+                    if len(lx) > MANY_LINES and not s.increasing:
+                        at = np.linspace(0, len(lx) - 2, MANY_LINES).astype(int)
+                        painter.drawLines([QLineF(*v) for v in np.column_stack([lx[at], ly[at], lx[at + 1], ly[at + 1]]).tolist()])
+                    else:
+                        painter.drawPolyline(polygon(lx, ly))
         self._error_bars(painter, g, trace, s, px, py, shown, color)
         if trace.marker != "none":
             self._markers(painter, trace, px[shown], py[shown], color, g.plot)
@@ -531,6 +539,16 @@ class Figure:
         moved = np.concatenate([[True], (np.diff(column) != 0) | (np.diff(row) != 0)])
         return x[moved], y[moved]
 
+    def _columns(self, x, y, base):
+        """Upright bars from ``base`` to y: positions and both ends. Those in the same pixel column become one."""
+        low, high = np.minimum(y, base), np.maximum(y, base)
+        if len(x) <= DENSE:
+            return x, low, high
+        column = np.floor(x / self.pixel)
+        order = np.argsort(column, kind="stable")
+        starts = np.flatnonzero(np.concatenate([[True], np.diff(column[order]) != 0]))
+        return (column[order][starts] + 0.5) * self.pixel, np.minimum.reduceat(low[order], starts), np.maximum.reduceat(high[order], starts)
+
     def _bars(self, painter, trace, s, px, py, shown, base, g, color) -> None:
         x, y = s.x[shown], py[shown]
         half = self._bar_width(x) / 2 if len(x) else 0.5
@@ -539,9 +557,17 @@ class Figure:
         gap = min(0.8 * U, float(np.median(np.abs(b - a))) * 0.15) if len(x) else 0
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(self._color(trace.color, 0.75))
-        rects = [QRectF(min(p, q) + gap / 2, min(t, base), max(abs(q - p) - gap, self.pixel), abs(base - t))
-                 for p, q, t in zip(a[:DENSE].tolist(), b[:DENSE].tolist(), y[:DENSE].tolist())
-                 if math.isfinite(p) and math.isfinite(q)]
+        ok = np.isfinite(a) & np.isfinite(b)
+        a, b, y = a[ok], b[ok], y[ok]
+        left, width = np.minimum(a, b) + gap / 2, np.maximum(np.abs(b - a) - gap, self.pixel)
+        inside = (left < g.plot.right()) & (left + width > g.plot.left())
+        left, width, y = left[inside], width[inside], y[inside]
+        if len(y) > DENSE:
+            center, low, high = self._columns(left + width / 2, y, base)
+            left, width = center - self.pixel / 2, np.full(len(center), self.pixel)
+        else:
+            low, high = np.minimum(y, base), np.maximum(y, base)
+        rects = [QRectF(*r) for r in np.column_stack([left, low, width, high - low]).tolist()]
         painter.drawRects(rects)
 
     def _error_bars(self, painter, g, trace, s, px, py, shown, color) -> None:

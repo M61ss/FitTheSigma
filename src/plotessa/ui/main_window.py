@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 from pathlib import Path
 
@@ -761,15 +762,14 @@ class MainWindow(QMainWindow):
     def _autosave(self) -> None:
         self._store_texts()
         if self.ctx.project.dirty and not self.console.runner.busy:
-            try:
+            with contextlib.suppress(OSError):
                 recovery.write(self.ctx.project)
-            except OSError:
-                pass  # a full disk is reported when the user saves
 
     def offer_recovery(self) -> None:
         for copy, original, when in recovery.abandoned():
             box = QMessageBox(self)
             box.setWindowTitle(APP_NAME)
+            box.setTextFormat(Qt.TextFormat.PlainText)
             box.setText(tr("The app closed before saving {name}.", name=Path(original).name if original else tr("Untitled project")))
             box.setInformativeText(tr("There is a copy from {time}.", time=time.strftime("%d/%m/%Y %H:%M", time.localtime(when))))
             restore = box.addButton(tr("Recover it"), QMessageBox.ButtonRole.AcceptRole)
@@ -787,6 +787,7 @@ class MainWindow(QMainWindow):
         self.ctx.project.path = Path(original) if original else None
         self.ctx.project.dirty = True
         recovery.write(self.ctx.project)
+        recovery.wait()  # the old copy goes only when the new one is safe
         recovery.discard(copy)
         self.open_first()
         self.refresh()

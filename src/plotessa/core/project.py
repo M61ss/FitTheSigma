@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
@@ -14,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from plotessa import __version__
+from plotessa.core.checks import damaged
 from plotessa.core.errors import PlotessaError
 from plotessa.core.model import (
     Fit,
@@ -33,6 +36,7 @@ SECTIONS = {
     "fits": Fit, "notes": Note, "scripts": Script,
 }
 UNDO_LIMIT = 100
+MAX_BYTES = 8 * 1024**3  # a project that unpacks to more than this is refused
 
 
 class Project:
@@ -49,6 +53,7 @@ class Project:
         self._undo: list[tuple[str, dict]] = []
         self._redo: list[tuple[str, dict]] = []
         self._depth = 0
+        self._calculated: dict[str, tuple[tuple, list]] = {}  # state of each table after its last calculation
 
     # contents
 
@@ -116,8 +121,7 @@ class Project:
         self._depth = 1
         try:
             yield self
-            for table in self.tables:
-                table.recalculate()
+            self._recalculate()
         except BaseException:
             self.restore(before)
             self._depth = 0
@@ -129,6 +133,17 @@ class Project:
         self._redo.clear()
         self.dirty = True
         self.notify()
+
+    def _recalculate(self) -> None:
+        """Update the calculated columns of the tables that changed."""
+        old, self._calculated = self._calculated, {}
+        for table in self.tables:
+            state = table.state()
+            if table.id not in old or old[table.id][0] != state[0]:
+                table.recalculate()
+                state = table.state()
+            table.excluded = sorted({r for r in table.excluded if 0 <= r < table.rows})
+            self._calculated[table.id] = state
 
     @property
     def undo_label(self) -> str | None:
@@ -159,39 +174,7 @@ class Project:
         path = Path(path)
         if not path.suffix:
             path = path.with_suffix(".plotessa")
-        arrays: dict[str, np.ndarray] = {}
-
-        def extract(value):
-            if isinstance(value, np.ndarray):
-                if value.dtype.kind in "OU":
-                    return {"$text": [str(v) for v in value]}
-                key = f"a{len(arrays)}"
-                arrays[key] = value
-                return {"$array": key}
-            if isinstance(value, dict):
-                return {k: extract(v) for k, v in value.items()}
-            if isinstance(value, list):
-                return [extract(v) for v in value]
-            if isinstance(value, np.generic):
-                return value.item()
-            return value
-
-        document = {"format": "plotessa", "version": FORMAT_VERSION, "app": __version__,
-                    **extract(self.snapshot())}
-        # Write next to the target and swap in one step: a crash cannot leave half a file.
-        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".plotessa-", suffix=".tmp")
-        try:
-            with os.fdopen(handle, "wb") as stream, zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED,
-                                                                     compresslevel=3) as archive:
-                archive.writestr("project.json", json.dumps(document, ensure_ascii=False, indent=1))
-                for key, array in arrays.items():
-                    buffer = io.BytesIO()
-                    np.save(buffer, array, allow_pickle=False)
-                    archive.writestr(f"arrays/{key}.npy", buffer.getvalue())
-            os.replace(temporary, path)
-        except BaseException:
-            Path(temporary).unlink(missing_ok=True)
-            raise
+        write_state(self.snapshot(), path)
         if remember:
             self.path, self.dirty = path, False
         return path
@@ -200,14 +183,14 @@ class Project:
         path = Path(path)
         state = read_state(path)
         self.restore(state)
-        for table in self.tables:
-            table.recalculate()
+        self._recalculate()
         self.path, self.dirty = path, False
         self._undo.clear()
         self._redo.clear()
         self.notify()
 
     def clear(self) -> None:
+        self._calculated = {}
         self.restore({})
         self.path, self.dirty = None, False
         self._undo.clear()
@@ -215,20 +198,63 @@ class Project:
         self.notify()
 
 
+def write_state(state: dict, path: Path) -> None:
+    """Write a snapshot to a file. It does not touch the open project, so it can run in another thread."""
+    arrays: dict[str, np.ndarray] = {}
+
+    def extract(value):
+        if isinstance(value, np.ndarray):
+            if value.dtype.kind in "OU":
+                return {"$text": [str(v) for v in value]}
+            key = f"a{len(arrays)}"
+            arrays[key] = value
+            return {"$array": key}
+        if isinstance(value, dict):
+            return {k: extract(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [extract(v) for v in value]
+        if isinstance(value, np.generic):
+            return value.item()
+        return value
+
+    document = {"format": "plotessa", "version": FORMAT_VERSION, "app": __version__,
+                **extract(state)}
+    # Write next to the target and swap in one step: a crash cannot leave half a file.
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".plotessa-", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as stream, zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED,
+                                                                 compresslevel=3) as archive:
+            archive.writestr("project.json", json.dumps(document, ensure_ascii=False, indent=1).encode("utf-8", "replace"))
+            for key, array in arrays.items():
+                buffer = io.BytesIO()
+                np.save(buffer, array, allow_pickle=False)
+                archive.writestr(f"arrays/{key}.npy", buffer.getvalue())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
 def read_state(path: Path) -> dict:
     try:
         with zipfile.ZipFile(path) as archive:
+            if sum(i.file_size for i in archive.infolist()) > MAX_BYTES:
+                raise PlotessaError(f"{path.name} is too large to open")
             document = json.loads(archive.read("project.json").decode("utf-8"))
             if not isinstance(document, dict) or document.get("format") != "plotessa":
                 raise PlotessaError(f"{path.name} is not a Plotessa project")
             if document.get("version", 0) > FORMAT_VERSION:
                 raise PlotessaError(f"{path.name} was saved by a newer version. Update Plotessa to open it.")
 
+            arrays: dict[str, np.ndarray] = {}
+
             def inject(value):
                 if isinstance(value, dict):
                     if "$array" in value:
-                        data = archive.read(f"arrays/{value['$array']}.npy")
-                        return np.load(io.BytesIO(data), allow_pickle=False)
+                        key = str(value["$array"])
+                        if key not in arrays:  # read once, however many times it is used
+                            arrays[key] = _read_array(archive, f"arrays/{key}.npy")
+                        return arrays[key]
                     if "$text" in value:
                         return np.array(value["$text"], dtype=object)
                     return {k: inject(v) for k, v in value.items()}
@@ -239,11 +265,24 @@ def read_state(path: Path) -> dict:
             state = {s: inject(document.get(s, [])) for s in SECTIONS}
             for section, cls in SECTIONS.items():  # validate before touching the open project
                 for item in state[section]:
-                    from_dict(cls, item)
+                    if name := damaged(from_dict(cls, item)):
+                        raise ValueError(name)
             return state
     except PlotessaError:
         raise
     except FileNotFoundError:
         raise PlotessaError(f"File not found: {path}") from None
-    except (zipfile.BadZipFile, KeyError, ValueError, TypeError, AttributeError, EOFError) as exc:
+    except (zipfile.BadZipFile, zlib.error, LookupError, ValueError, TypeError, AttributeError, EOFError, ArithmeticError,
+            MemoryError, RecursionError, NotImplementedError, RuntimeError) as exc:
         raise PlotessaError(f"{path.name} is damaged or is not a Plotessa project") from exc
+
+
+def _read_array(archive: zipfile.ZipFile, name: str) -> np.ndarray:
+    """An array of the project. The size it declares must be the size of its data."""
+    data = io.BytesIO(archive.read(name))
+    version = np.lib.format.read_magic(data)
+    shape, _, dtype = (np.lib.format.read_array_header_1_0 if version == (1, 0) else np.lib.format.read_array_header_2_0)(data)
+    if dtype.hasobject or math.prod(shape) * dtype.itemsize != len(data.getbuffer()) - data.tell():
+        raise ValueError(name)
+    data.seek(0)
+    return np.load(data, allow_pickle=False)

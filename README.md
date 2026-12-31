@@ -23,7 +23,7 @@ for a paper or a lab report. For Windows, macOS and Linux.
 - **Analysis.** Smoothing, filters, Fourier transform, peaks, baselines, histograms, statistical tests.
 - **Every click is a script.** The console writes the Python line of each action. Save the history and run it on the next
   data set.
-- **Fast.** A graph of a million points redraws in under a tenth of a second.
+- **Fast.** A graph of a million points redraws in a fraction of a second.
 
 ![The spectrum example in the dark theme: several peaks fitted on a background](docs/images/spectrum.png)
 
@@ -36,6 +36,9 @@ Get the file for your system from [Releases](https://github.com/M61ss/Plotessa/r
 | Windows 10 or 11 | `…-windows-setup.exe` | No administrator rights needed. The app is not signed: if Windows shows a warning, choose *More info*, then *Run anyway* |
 | macOS | `…-macos-….dmg` | Drag the app to Applications. It is not signed: the first time, allow it in *System Settings > Privacy & Security* |
 | Linux | `…-linux-….tar.gz` | Extract it and run `./install.sh`. It installs for your user only |
+
+To try it without installing: on Windows extract `…-windows-portable.zip` and open `Plotessa.exe`; on Linux open
+`Plotessa` in the extracted folder; on macOS open the app from the disk image.
 
 Or, with Python 3.11 or later:
 

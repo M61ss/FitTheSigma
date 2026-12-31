@@ -2,8 +2,6 @@
 
 Notable changes for people who use the app. Versions follow [semantic versioning](https://semver.org).
 
-## [Unreleased]
-
 ## [0.1.0]
 
 First version.
@@ -18,4 +16,5 @@ First version.
 - 19 analysis operations: smoothing, filters, Fourier transform, peaks, histograms, statistics and more.
 - Export to PDF, SVG, PNG, TIFF, JPEG, CSV and Excel.
 - Python console and scripts; the history of a session is a script that repeats it.
+- For Windows also a ZIP that runs without installing.
 - Uncertainty calculator, notes, recovery after a crash, light and dark theme, English and Italian.

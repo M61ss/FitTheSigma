@@ -245,8 +245,14 @@ def _convert(cells: list[str], decimal: str) -> np.ndarray:
         if cell.lower() in MISSING:
             continue
         filled += 1
-        plain = cell.replace(".", "").replace(",", ".") if decimal == "," and "," in cell else cell
-        number = parse_number(plain if decimal == "," else cell.replace(",", ""))
+        if "," in cell:
+            plain = cell.replace(".", "").replace(",", ".") if decimal == "," else cell.replace(",", "")
+        else:
+            plain = cell
+        try:
+            number = float(plain) if "_" not in plain else None
+        except ValueError:  # other ways of writing numbers
+            number = parse_number(plain)
         if number is None:
             bad += 1
         else:
@@ -383,6 +389,18 @@ def read_numpy(path: Path) -> list[Loaded]:
         return _gather(path.stem, {k: content[k] for k in content.files})
 
 
+def _elsewhere(dataset) -> bool:
+    """True if the values are in other files outside the folder of this one.
+
+    HDF5 files can point anywhere, also to a computer on the network: opening a file received from
+    someone must not read, or contact, what it chooses.
+    """
+    names = [f[0] for f in dataset.external or ()]
+    if dataset.is_virtual:
+        names += [s.file_name for s in dataset.virtual_sources()]
+    return any(n != "." and (Path(n).is_absolute() or n[:1] in ("/", "\\") or ":" in n or ".." in Path(n).parts) for n in names)
+
+
 def read_hdf5(path: Path) -> list[Loaded]:
     import h5py
 
@@ -390,6 +408,8 @@ def read_hdf5(path: Path) -> list[Loaded]:
     with h5py.File(path, "r") as file:
         def visit(name, node):
             if isinstance(node, h5py.Dataset) and node.shape and node.size:
+                if _elsewhere(node):
+                    return
                 short = name.replace("/", " ")
                 if node.dtype.names:
                     arrays.update({f"{short} {n}": node[n] for n in node.dtype.names})
