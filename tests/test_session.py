@@ -250,3 +250,15 @@ def test_fit_many_names_the_curve_that_failed():
     with pytest.raises(PlotessaError, match='The fit of "b" failed'):
         sp.fit_many("T", "x", ["a", "b"])
     assert sp.project.fits == []
+
+
+def test_assigning_a_column_understands_the_unit():
+    sp = Session()
+    sp.new_table("Run", {"V (V)": [1.0, 2.0]})
+    t = sp.table("Run")
+    for factor in (2, 3):  # the second time it replaces the values
+        t["V2 (mV)"] = factor * t["V"]
+    t["V (mV)"] = 1000 * t["V"]  # not the same column as V in volts
+    columns = [(c.name, c.unit) for c in sp.project.tables[0].columns]
+    assert columns == [("V", "V"), ("V2", "mV"), ("V (mV)", "")]
+    assert list(t["V2"]) == [3, 6] and list(t["V"]) == [1, 2]

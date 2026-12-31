@@ -591,6 +591,13 @@ def test_command_palette_finds_and_runs(window, monkeypatch):
 # window
 
 
+def test_shortcuts_are_unique(window):
+    from PySide6.QtGui import QAction
+
+    keys = [a.shortcut().toString() for a in window.findChildren(QAction) if not a.shortcut().isEmpty()]
+    assert sorted(keys) == sorted(set(keys))
+
+
 def test_language_and_theme_change_keeps_the_work(application):
     window = application.window
     line_graph(window)

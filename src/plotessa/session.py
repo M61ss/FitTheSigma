@@ -398,11 +398,18 @@ class Session:
 
     @command("Change column")
     def set_column(self, table: str, column: str, values) -> None:
-        """Replace all values, creating the column if needed."""
+        """Replace all values, creating the column if needed. A new name can end with the unit: "V (mV)"."""
         t = self._table(table)
-        if not any(c.name == column for c in t.columns):
-            self.add_column(table, column, values)
-            return
+        units = {c.name: c.unit for c in t.columns}
+        if column not in units:
+            label, unit = readers.split_unit(column)
+            if label not in units:
+                self.add_column(table, label, values, unit)
+                return
+            if units[label] != unit:  # the same quantity in another unit is another column
+                self.add_column(table, column, values)
+                return
+            column = label
         c = t.column(column)
         c.values, c.formula = self._values(values), ""
 

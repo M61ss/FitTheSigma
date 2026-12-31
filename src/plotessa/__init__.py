@@ -2,3 +2,4 @@
 
 __version__ = "0.1.0"
 APP_NAME = "Plotessa"
+REPOSITORY = "https://github.com/M61ss/Plotessa"

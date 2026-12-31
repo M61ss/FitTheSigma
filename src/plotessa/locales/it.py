@@ -61,6 +61,8 @@ CATALOG: dict[str, str] = {
     "Search": "Cerca",
     "Search a command…": "Cerca un comando…",
     "Start page": "Pagina iniziale",
+    "User guide": "Guida",
+    "Report a problem": "Segnala un problema",
     "Theme": "Tema",
     "Light": "Chiaro",
     "Dark": "Scuro",

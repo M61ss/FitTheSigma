@@ -5,8 +5,8 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtCore import QByteArray, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QDockWidget,
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from plotessa import APP_NAME, i18n
+from plotessa import APP_NAME, REPOSITORY, i18n
 from plotessa.analysis.operations import OPERATIONS
 from plotessa.core.model import Fit, Graph, Matrix, Note, Script, Table
 from plotessa.examples import EXAMPLES
@@ -360,7 +360,7 @@ class MainWindow(QMainWindow):
 
         m = bar.addMenu(tr("&Analysis"))
         a(m, "Fit a function", lambda: self.show_tool(self.fit_panel), "Ctrl+F", "fit")
-        a(m, "Fit several curves…", self.fit_panel.fit_many, "Ctrl+Shift+F", "fit")
+        a(m, "Fit several curves…", self.fit_panel.fit_many, "Ctrl+M", "fit")
         a(m, "Uncertainty calculator", self.uncertainty, "Ctrl+U", "calculator")
         m.addSeparator()
         groups: dict[str, QMenu] = {}
@@ -395,6 +395,10 @@ class MainWindow(QMainWindow):
         for i, (title, _, _) in enumerate(EXAMPLES):
             a(examples, title, lambda i=i: self.example(i), key=f"example:{i}")
         a(m, "Start page", self.show_welcome)
+        m.addSeparator()
+        guide = "guida" if i18n.language == "it" else "guide"
+        a(m, "User guide", lambda: QDesktopServices.openUrl(QUrl(f"{REPOSITORY}/blob/main/docs/{guide}.md")))
+        a(m, "Report a problem", lambda: QDesktopServices.openUrl(QUrl(f"{REPOSITORY}/issues/new/choose")))
         a(m, "About", lambda: dialogs.AboutDialog(self).exec())
 
     def _choice_menu(self, menu: QMenu, key: str, options, current: str | None = None) -> None:
