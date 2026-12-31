@@ -17,8 +17,9 @@ def _timed(column: Column, dates: bool) -> list:
     """Dates and durations as text or, for a spreadsheet, as Python objects."""
     if not dates:
         return [times.write(v, column.display) for v in column.values]
+    low, high = times.CALENDAR
     convert = times.to_datetime if column.display == "date" else lambda v: timedelta(seconds=v)
-    return [convert(v) if np.isfinite(v) else None for v in column.values]
+    return [convert(v) if low <= v <= high else v for v in column.values]  # the rest stays a number, or empty
 
 
 def _columns(table: Table, dates: bool = False) -> list[tuple[str, np.ndarray | list]]:

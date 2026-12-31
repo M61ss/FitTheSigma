@@ -155,3 +155,17 @@ def test_dates_above_the_data_are_not_data(tmp_path):
         time, t = sp.project.tables[0].columns
         assert (time.name, time.display, t.name, t.unit) == ("Time", "time", "T", "°C")
         assert list(time.values) == [36000, 36010, 36020] and list(t.values) == [20.5, 20.7, 20.9]
+
+
+@pytest.mark.parametrize("low, high", [(-1e13, 1e13), (0, 3e11), (-7e10, 0)])
+def test_axis_beyond_the_calendar(low, high):
+    assert len(ticks(Scale(low, high, kind="date"), 5)[0]) >= 2
+
+
+@pytest.mark.parametrize("kind", ["date", "time"])
+@pytest.mark.parametrize("suffix", [".csv", ".xlsx"])
+def test_absurd_dates_can_be_exported(tmp_path, kind, suffix):
+    sp = Session()
+    sp.new_table("D", {"t": [0, 1e18, np.nan]})
+    sp.column("D", "t", display=kind)
+    assert sp.export("D", tmp_path / f"d{suffix}").stat().st_size > 0

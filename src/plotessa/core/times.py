@@ -14,6 +14,7 @@ import numpy as np
 
 KINDS = ("number", "date", "time")
 EPOCH = datetime(1970, 1, 1)
+CALENDAR = (-62_135_596_800, 253_402_300_799)  # from year 1 to 9999
 
 _CLOCK = r"(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?(?:\s*([AaPp])\.?[Mm]\.?)?"
 _ZONE = r"\s*(Z|[+-]\d{2}:?\d{2})?"

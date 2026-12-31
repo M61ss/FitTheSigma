@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 import numpy as np
 
-from plotessa.core.times import EPOCH, format_duration, to_datetime
+from plotessa.core.times import CALENDAR, EPOCH, format_duration, to_datetime
 
 
 @dataclass
@@ -94,7 +94,8 @@ def ticks(scale: Scale, target: int) -> tuple[list[Tick], list[float], int]:
     target = max(2, target)
     if scale.log:
         return (*_log_ticks(scale, target), 0)
-    if scale.kind != "number" and scale.high - scale.low > 0.01:
+    known = scale.kind == "time" or scale.kind == "date" and CALENDAR[0] <= scale.low and scale.high <= CALENDAR[1]
+    if known and scale.high - scale.low > 0.01:
         return (*_time_ticks(scale, target), 0)
     raw = (scale.high - scale.low) / target
     while True:  # an axis with a single label cannot be read
