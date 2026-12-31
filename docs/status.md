@@ -13,16 +13,16 @@ fits, figures for reports).
 
 ## Verified
 
-- All tests on Windows with Python 3.14. They cover calculations, files, drawing, interface, translations and the examples in
+- All tests on Windows, macOS and Linux with Python 3.14, and on Linux with Python 3.11, the declared minimum. They cover calculations, files, drawing, interface, translations and the examples in
   the guide.
 - Windows installer: installation, self-test of the installed app, and removal without leftovers.
 - The look, checked on screenshots: light and dark, in English and Italian.
 
 ## Never tried
 
-- **macOS and Linux**: packages and app. The instructions are in `packaging/`, but only GitHub Actions can try them.
+- **The macOS and Linux packages**, and the app used by a person there. The instructions are in `packaging/`, but only GitHub
+  Actions can build them.
 - **The release workflow.** Check its first run.
-- Python 3.11, the declared minimum: CI tests it.
 
 ## To publish
 
