@@ -16,6 +16,8 @@ fits, figures for reports).
 - All tests on Windows, macOS and Linux with Python 3.14, and on Linux with Python 3.11, the declared minimum. They cover
   calculations, files, drawing, interface, translations and the examples in the guide.
 - The release workflow, started by hand: it builds the packages for the three systems, and each passes its self-test.
+- Licences: every text is in the packages, and nothing in them is under the GPL (except the PyInstaller bootloader, which has
+  an exception for this use).
 - Windows installer: installation, self-test of the installed app, and removal without leftovers.
 - The look, checked on screenshots: light and dark, in English and Italian.
 - Hostile and damaged files, and a program that clicks and types at random in the window: what they found is fixed and has tests.

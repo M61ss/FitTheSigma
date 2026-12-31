@@ -9,6 +9,7 @@ PATH, in its usual folder, or named by the ISCC environment variable).
 
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +51,21 @@ def self_test(path: Path) -> None:
     print(f"Self-test passed in {time.time() - start:.1f} s: {path}")
 
 
+def check_contents() -> None:
+    """Nothing under the GPL and no library with duties we do not meet; every licence text in its place."""
+    root = DIST / f"{APP_NAME}.app" / "Contents" if sys.platform == "darwin" else DIST / "Plotessa"
+    files = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()]
+    libraries = sorted({Path(f).name for f in files if re.search(r"\.(dll|dylib|so)(\.[\d.]+)?$", f) and "cpython" not in f})
+    print(f"{len(libraries)} libraries: {' '.join(libraries)}")
+    wrong = [n for n in libraries if re.match(r"(lib)?(readline|gdbm|gtk|gdk|glib|gio|gcrypt|systemd|mount|opengl32sw)", n)]
+    missing = [n for n in ("LGPL-3.0.txt", "GPL-3.0.txt", "QT_NOTICES.txt", "HDF5.txt", "PYTHON_INCORPORATED.rst",
+                           "python/LICENSE.txt", "numpy/LICENSE.txt", "scipy/LICENSE.txt", "pillow/LICENSE", "igor2/LICENSE",
+                           "contourpy/LICENSE", "h5py/LICENSE", "openpyxl/LICENCE.rst", "pyinstaller/COPYING.txt")
+               if not any(f.endswith(f"licenses/{n}") for f in files)]
+    if wrong or missing:
+        raise SystemExit(f"Not to be distributed like this. Libraries to leave out: {wrong}. Licences missing: {missing}")
+
+
 def find_inno() -> str:
     candidates = [os.environ.get("ISCC"), shutil.which("ISCC")]
     candidates += [str(Path(os.environ.get(k, "C:/")) / "Inno Setup 6" / "ISCC.exe") for k in ("ProgramFiles(x86)", "ProgramFiles")]
@@ -89,6 +105,7 @@ if __name__ == "__main__":
     version_file()
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN", "--distpath", str(DIST),
                     "--workpath", str(BUILD / "pyinstaller"), str(ROOT / "packaging" / "plotessa.spec")], check=True)
+    check_contents()
     self_test(program())
     if "--package" in sys.argv:
         print(f"Package: {package()}")

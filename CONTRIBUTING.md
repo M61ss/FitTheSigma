@@ -93,7 +93,8 @@ the history can be read and run again. Raise `PlotessaError` with a sentence tha
   interface translates them.
 - Arrays in the model are read-only and are replaced, never changed in place: undo shares them.
 - New dependencies need a good reason, and a licence compatible with distribution of the app. List them in
-  `THIRD_PARTY_NOTICES.md` and in `packaging/plotessa.spec`.
+  `THIRD_PARTY_NOTICES.md` and in `packaging/plotessa.spec`. Nothing under the GPL can go into the packages: `build.py` checks
+  their contents.
 - Ideas from other programs are fine. Do not copy their code, texts, icons or documentation.
 
 ## Tests

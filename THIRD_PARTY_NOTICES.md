@@ -1,25 +1,38 @@
 # Third-party software
 
-Plotessa is released under the MIT licence (see `LICENSE`). The installers also contain the
-following software, each under its own licence. The full licence texts are in the `licenses` folder
-of the installed app.
+Plotessa is released under the MIT licence (see `LICENSE`). The packages to download also contain the following software, each
+under its own licence. The texts are in the `licenses` folder inside the app (*Help > About > Licences* opens it); those that
+the components do not ship themselves are in [packaging/licenses](packaging/licenses).
 
 | Software | Licence | Source code |
 | --- | --- | --- |
+| Qt 6 | LGPL 3.0 | <https://download.qt.io/official_releases/qt/> |
+| PySide6 (Essentials), Shiboken6 | LGPL 3.0 | <https://download.qt.io/official_releases/QtForPython/> |
+| igor2 | LGPL 3.0 or later | <https://github.com/AFM-analysis/igor2> |
 | Python | PSF License 2.0 | <https://github.com/python/cpython> |
-| Qt 6 and PySide6 (Essentials), Shiboken6 | LGPL 3.0 | <https://code.qt.io/cgit/pyside/pyside-setup.git/>, <https://code.qt.io/cgit/qt/> |
 | NumPy | BSD 3-Clause | <https://github.com/numpy/numpy> |
 | SciPy | BSD 3-Clause | <https://github.com/scipy/scipy> |
-| h5py, with HDF5 | BSD 3-Clause | <https://github.com/h5py/h5py>, <https://github.com/HDFGroup/hdf5> |
+| h5py | BSD 3-Clause | <https://github.com/h5py/h5py> |
+| HDF5 | BSD 3-Clause | <https://github.com/HDFGroup/hdf5> |
 | openpyxl, et_xmlfile | MIT | <https://foss.heptapod.net/openpyxl/openpyxl> |
-| igor2 | LGPL 3.0 or later | <https://github.com/AFM-analysis/igor2> |
 | contourpy | BSD 3-Clause | <https://github.com/contourpy/contourpy> |
 | Pillow | MIT-CMU | <https://github.com/python-pillow/Pillow> |
 | PyInstaller bootloader | GPL 2.0 or later, with an exception for packaged apps | <https://github.com/pyinstaller/pyinstaller> |
 
-**LGPL components.** Qt, PySide6 and Shiboken6 are separate shared libraries inside the app folder and
-can be replaced with compatible versions. igor2 is unmodified; since the complete source of Plotessa
-Studio and its build recipe (`packaging/`) are public, the app can be rebuilt with a modified igor2.
+These contain in turn the work of others:
 
-Plotessa is an independent project. It is not affiliated with or endorsed by WaveMetrics, Inc.
-Igor Pro is a trademark of WaveMetrics, Inc., named here only to describe file compatibility.
+- **Qt**: `QT_NOTICES.txt` lists it, with FreeType, HarfBuzz, libpng, PCRE2 and more. This software is based in part on the work
+  of the Independent JPEG Group. Portions of it are copyright © The FreeType Project (<https://freetype.org>), all rights reserved.
+- **Python**: `PYTHON_INCORPORATED.rst`, with OpenSSL, libffi, zlib, expat and more.
+- **NumPy, SciPy, Pillow**: in their own licence files, with OpenBLAS, LAPACK, the GCC runtime libraries and more.
+- **Linux package**: some libraries of Ubuntu under permissive licences, with their notices in `licenses/system`.
+
+**LGPL components.** Qt, PySide6, Shiboken6 and igor2 are not modified. The first three are separate shared libraries inside the
+app folder and can be replaced with compatible versions. To use a modified igor2, rebuild the app: its complete source and the
+recipe (`packaging/`) are public. The licence of Plotessa puts no limit on modifying these libraries or on reverse engineering
+to debug such changes.
+
+The colour maps viridis, magma and cividis are public research work, re-sampled.
+
+Plotessa is an independent project. Excel, MATLAB, Igor Pro and the other products named in it are trademarks of their owners,
+who neither take part in it nor endorse it: they are named only to describe which files can be opened.

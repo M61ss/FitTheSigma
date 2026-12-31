@@ -26,6 +26,7 @@ python packaging/build.py                        # stand-alone app plus self-tes
 - Formulas come from files that may be hostile: extend the whitelist in `core/expressions.py` with care, never use `eval`
   on raw text, never enable pickle.
 - `log` stays refused in formulas (ambiguous); write `ln` or `log10`.
+- Nothing under the GPL may end up in the packages; LGPL libraries stay replaceable. `packaging/build.py` checks the contents.
 - Nothing may be copied from other programs: no code, texts, icons or names. Reading their file formats is fine.
 - After changing the look, render it and look at it, in light and dark, in English and Italian.
 - In interface tests, context menus are caught by replacing `popup` in the module under test. Replacing `QMenu.exec` does

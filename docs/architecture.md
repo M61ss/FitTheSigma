@@ -193,6 +193,10 @@ Qt runs on the `offscreen` platform, without showing windows. On Windows that pl
 reads back) and, with `--package`, produces the files to distribute: an Inno Setup installer and a ZIP to run without installing on Windows, `.dmg` on macOS,
 `.tar.gz` with an install script on Linux. GitHub Actions does the same on the three systems for every `vX.Y.Z` tag.
 
+What goes inside is decided in `plotessa.spec`: every licence text ends up in `licenses/`, and on Linux only the system
+libraries under permissive licences are included. `build.py` stops if a licence is missing or a library must not be there. After
+moving to a new version of Qt, run `packaging/qt_notices.py` to collect its notices again.
+
 ## Decisions
 
 | Choice | Reason |
