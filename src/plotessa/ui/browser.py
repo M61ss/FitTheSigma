@@ -10,7 +10,7 @@ from plotessa.core.model import Fit, Graph, Matrix, Note, Script, Table
 from plotessa.i18n import tr
 from plotessa.ui import icons, theme
 from plotessa.ui.context import Context
-from plotessa.ui.widgets import label
+from plotessa.ui.widgets import label, popup
 
 GROUPS = (("tables", "Tables", "table"), ("graphs", "Graphs", "graph"), ("matrices", "Matrices", "matrix"),
           ("fits", "Fits", "fit"), ("notes", "Notes", "note"), ("scripts", "Scripts", "script"))
@@ -129,7 +129,7 @@ class Browser(QWidget):
         if not isinstance(item, Fit):
             menu.addAction(tr("Duplicate"), lambda: self.ctx.do(session.duplicate, name))
         menu.addAction(icons.icon("delete"), tr("Delete"), lambda: self.delete(item))
-        menu.exec(self.tree.viewport().mapToGlobal(position))
+        popup(menu, self.tree.viewport().mapToGlobal(position))
 
     def _export(self, item) -> None:
         from plotessa.ui.dialogs import ExportDialog

@@ -137,7 +137,11 @@ def detect(text: str) -> TextFormat:
         filled = [c for c in row if c.lower() not in _MISSING]
         return bool(filled) and sum(map(_is_number, filled)) >= max(1, len(filled) / 2) and len(row) >= width / 2
 
-    first = next((i for i, r in enumerate(rows) if is_data(r)), None)
+    # A line such as "Run 12" looks like data too: prefer a row that is followed by another row of data.
+    filled = [i for i, line in enumerate(lines) if line.strip()]
+    data = [i for i in filled if is_data(rows[i])]
+    following = dict(zip(filled, filled[1:]))
+    first = next((i for i in data if following.get(i) in data), data[0] if data else None)
     if first is None:  # only text: take the first row as names
         first = next(i for i, line in enumerate(lines) if line.strip()) + 1
         fmt.header_row, fmt.first_row = first - 1, first

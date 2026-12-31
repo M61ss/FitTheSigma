@@ -3,6 +3,7 @@ import pytest
 
 from plotessa.core.errors import PlotessaError
 from plotessa.core.model import Column, Matrix, Table, Uncertainty
+from plotessa.io import readers
 from plotessa.io.readers import default_name, read
 from plotessa.io.writers import write_matrix, write_table
 
@@ -151,3 +152,9 @@ def test_matrix_export_and_names(tmp_path):
     m = Matrix("m", np.arange(6.0).reshape(2, 3))
     assert np.loadtxt(write_matrix(m, tmp_path / "m.csv"), delimiter=",").tolist() == m.values.tolist()
     assert [default_name(i) for i in (0, 25, 26, 701, 702)] == ["A", "Z", "AA", "ZZ", "AAA"]
+
+
+def test_a_title_with_a_number_is_not_data():
+    fmt = readers.detect("Run 12\na b\n1 2\n3 4\n")
+    assert (fmt.header_row, fmt.first_row) == (1, 2)
+    assert readers.detect("1 2\n").first_row == 0

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import QAbstractTableModel, Qt
+from PySide6.QtCore import QAbstractTableModel, QEvent, QItemSelectionModel, Qt
 from PySide6.QtGui import QColor, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -24,7 +24,7 @@ from plotessa.core.numbers import format_number
 from plotessa.i18n import tr
 from plotessa.ui import icons, theme
 from plotessa.ui.context import Context
-from plotessa.ui.widgets import tool
+from plotessa.ui.widgets import popup, tool
 
 SPARE_ROWS, SPARE_COLUMNS = 40, 2
 
@@ -137,6 +137,15 @@ class CellDelegate(QStyledItemDelegate):
         editor.setStyleSheet(f"border: 2px solid {theme.current.accent}; border-radius: 0; padding: 0 3px;")
         return editor
 
+    def eventFilter(self, editor, event):
+        """Enter stores the value and goes on with the cell below."""
+        if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.commitData.emit(editor)
+            self.closeEditor.emit(editor, QStyledItemDelegate.EndEditHint.NoHint)
+            self.parent().go_down()
+            return True
+        return super().eventFilter(editor, event)
+
 
 class Grid(QTableView):
     def __init__(self, owner: TableEditor):
@@ -165,17 +174,13 @@ class Grid(QTableView):
         elif event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             owner.clear()
         elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            index = self.currentIndex()
-            self.setCurrentIndex(self.model().index(min(index.row() + 1, self.model().rowCount() - 1), index.column()))
+            self.go_down()
         else:
             super().keyPressEvent(event)
 
-    def closeEditor(self, editor, hint):
-        super().closeEditor(editor, hint)
-        if hint == QStyledItemDelegate.EndEditHint.SubmitModelCache:  # Enter: go on with the cell below
-            index = self.currentIndex()
-            if index.row() + 1 < self.model().rowCount():
-                self.setCurrentIndex(self.model().index(index.row() + 1, index.column()))
+    def go_down(self) -> None:
+        index = self.currentIndex()
+        self.setCurrentIndex(self.model().index(min(index.row() + 1, self.model().rowCount() - 1), index.column()))
 
 
 class TableEditor(QWidget):
@@ -244,7 +249,9 @@ class TableEditor(QWidget):
                 max(r.right() for r in ranges))
 
     def select_column(self, index: int) -> None:
-        self.grid.selectColumn(index)
+        """Select one column, whatever keys are held down."""
+        flag = QItemSelectionModel.SelectionFlag
+        self.grid.selectionModel().select(self.model.index(0, index), flag.ClearAndSelect | flag.Columns)
 
     def publish_selection(self) -> None:
         self.ctx.select(item=self.item_id, columns=[self.table.columns[c].id for c in self.selected_columns()])
@@ -334,7 +341,7 @@ class TableEditor(QWidget):
         index = header.logicalIndexAt(position)
         chosen = self.selected_rows() if vertical else self.selected_columns()
         if index not in chosen:
-            (self.grid.selectRow if vertical else self.grid.selectColumn)(index)
+            (self.grid.selectRow if vertical else self.select_column)(index)
         return index
 
     def _column_menu(self, position) -> None:
@@ -361,7 +368,7 @@ class TableEditor(QWidget):
         menu.addSeparator()
         menu.addAction(icons.icon("delete"), tr("Delete columns") if len(names) > 1 else tr("Delete column"),
                        lambda: self.ctx.do(session.delete_columns, table.name, names))
-        menu.exec(self.grid.horizontalHeader().mapToGlobal(position))
+        popup(menu, self.grid.horizontalHeader().mapToGlobal(position))
 
     def _row_actions(self, menu: QMenu) -> None:
         rows = self.selected_rows()
@@ -381,7 +388,7 @@ class TableEditor(QWidget):
         menu = QMenu(self)
         self._row_actions(menu)
         if menu.actions():
-            menu.exec(self.grid.verticalHeader().mapToGlobal(position))
+            popup(menu, self.grid.verticalHeader().mapToGlobal(position))
 
     def _cell_menu(self, position) -> None:
         menu = QMenu(self)
@@ -390,4 +397,4 @@ class TableEditor(QWidget):
         menu.addAction(tr("Clear"), self.clear)
         menu.addSeparator()
         self._row_actions(menu)
-        menu.exec(self.grid.viewport().mapToGlobal(position))
+        popup(menu, self.grid.viewport().mapToGlobal(position))

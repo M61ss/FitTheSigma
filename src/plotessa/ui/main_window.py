@@ -43,7 +43,7 @@ from plotessa.ui.properties import Properties
 from plotessa.ui.table_editor import TableEditor
 from plotessa.ui.text_editors import MatrixEditor, NoteEditor, ScriptEditor
 from plotessa.ui.welcome import Welcome
-from plotessa.ui.widgets import tool
+from plotessa.ui.widgets import popup, tool
 
 
 class Banner(QFrame):
@@ -213,7 +213,7 @@ class Workspace(QSplitter):
         menu.addSeparator()
         menu.addAction(tr("Close"), lambda: self.close_tab(tabs, index))
         menu.addAction(tr("Close all"), self.close_all)
-        menu.exec(tabs.tabBar().mapToGlobal(position))
+        popup(menu, tabs.tabBar().mapToGlobal(position))
 
     def refresh(self) -> None:
         for tabs in self.groups:
@@ -644,8 +644,11 @@ class MainWindow(QMainWindow):
     def load_project(self, path: Path) -> bool:
         if not self.confirm_discard():
             return False
+        opened = [editor.item_id for _, _, editor in self.workspace.editors()]
         self.workspace.close_all()
         if not self.ctx.do(self._load, path):
+            for item_id in opened:  # the previous project is still there
+                self.open_item(item_id)
             return False
         self.ctx.settings["last_folder"] = str(path.parent)
         self.ctx.settings.add_recent(path)

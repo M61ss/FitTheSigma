@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import contextmanager
 from dataclasses import fields
 from pathlib import Path
 
@@ -60,14 +61,22 @@ CHOICES = {
 
 
 def _show(value) -> str:
+    """The value as Python source. Long data are cut to "...": the history is meant to be read."""
     if isinstance(value, np.ndarray):
-        return f"np.array({value.tolist()!r})" if value.size <= 20 else "..."
+        return f"np.array({_show(value.tolist())})" if value.size <= 200 else "..."
     if isinstance(value, Path):
         return repr(str(value))
     if isinstance(value, np.generic):
-        return repr(value.item())
-    if isinstance(value, (list, tuple)) and len(value) > 200:
-        return "..."
+        return _show(value.item())
+    if isinstance(value, float) and not np.isfinite(value):
+        return "np.nan" if np.isnan(value) else "np.inf" if value > 0 else "-np.inf"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{k!r}: {_show(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, (list, tuple)):
+        if len(value) > 200:
+            return "..."
+        inside = ", ".join(map(_show, value)) + ("," if isinstance(value, tuple) and len(value) == 1 else "")
+        return f"[{inside}]" if isinstance(value, list) else f"({inside})"
     return repr(value)
 
 
@@ -168,8 +177,29 @@ class Session:
         self.history: list[str] = []
         self.on_command: Callable[[str], None] | None = None
         self._level = 0
+        self._held: list[str] | None = None  # commands of the group being run
+
+    @contextmanager
+    def group(self, label: str):
+        """Several commands as one undo step. If one fails, all are undone and none is recorded."""
+        if self._held is not None:  # already inside a group
+            yield
+            return
+        self._held = held = []
+        try:
+            with self.project.edit(label):
+                yield
+        except BaseException:
+            self._held = None
+            raise
+        self._held = None
+        for text in held:
+            self._announce(text)
 
     def _announce(self, text: str) -> None:
+        if self._held is not None:
+            self._held.append(text)
+            return
         self.history.append(text)
         if self.on_command:
             self.on_command(text)

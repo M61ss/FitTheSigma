@@ -193,3 +193,28 @@ def test_save_open_export(sp, tmp_path):
     other.export(g, tmp_path / "f.pdf")
     other.export("Data", tmp_path / "d.csv")
     assert other.load(tmp_path / "d.csv") == ["d"]
+
+
+def test_group_is_one_undo_step_and_fails_as_a_whole():
+    sp = Session()
+    sp.new_table("T", {"x": [1, 2, 3], "y": [1, 2, 3]})
+    history = len(sp.history)
+    with pytest.raises(PlotessaError), sp.group("Both"):
+        sp.plot("T", "x", "y")
+        sp.fit("T", "x", "no such column", "line")
+    assert sp.project.graphs == [] and len(sp.history) == history
+    with sp.group("Both"):
+        graph = sp.plot("T", "x", "y")
+        sp.fit("T", "x", "y", "line", graph=graph)
+    assert len(sp.history) == history + 2
+    sp.undo()
+    assert sp.project.graphs == [] and sp.project.fits == []
+
+
+def test_history_with_arrays_and_gaps_can_be_run_again():
+    sp = Session()
+    sp.new_table("T", {"x": np.arange(3.0), "y": [1.0, np.nan, np.inf], "z": np.array([1, 2, 3])})
+    again = Session()
+    exec("\n".join(sp.history), {"sp": again, "np": np})
+    a, b = sp.project.tables[0], again.project.tables[0]
+    assert all(np.array_equal(p.values, q.values, equal_nan=True) for p, q in zip(a.columns, b.columns, strict=True))

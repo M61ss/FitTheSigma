@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
-from PySide6.QtCore import QRectF, QSignalBlocker, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QRectF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -258,6 +258,11 @@ def button(text: str, action: Callable | None = None, icon: str = "", primary: b
     if action:
         out.clicked.connect(lambda: action())
     return out
+
+
+def popup(menu: QMenu, position: QPoint) -> None:
+    """Show a context menu and wait. In one place, so that tests can look at menus without waiting."""
+    menu.exec(position)
 
 
 def tool(icon: str, tip: str, action: Callable | None = None, text: str = "", checkable: bool = False) -> QToolButton:

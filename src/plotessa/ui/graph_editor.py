@@ -16,7 +16,7 @@ from plotessa.plotting import markup
 from plotessa.plotting.figure import Figure, PanelGeometry, polygon, size
 from plotessa.ui import icons, theme
 from plotessa.ui.context import Context
-from plotessa.ui.widgets import tool
+from plotessa.ui.widgets import popup, tool
 
 MARGIN = 22
 
@@ -541,7 +541,7 @@ class FigureView(QWidget):
                 menu.addAction(icons.icon("text"), tr("Add text here…"), lambda: self.add_text(index, x, y))
         menu.addSeparator()
         menu.addAction(tr("Copy as picture"), self.copy_picture)
-        menu.exec(event.globalPos())
+        popup(menu, event.globalPos())
 
     def copy_picture(self) -> None:
         from plotessa.plotting.export import render

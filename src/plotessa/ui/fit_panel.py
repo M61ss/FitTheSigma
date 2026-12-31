@@ -297,7 +297,14 @@ class FitPanel(Page):
             self.ctx.flush()
             self.refresh()
 
-    def _run(self, table, x, y, model, title, previous, graph, settings):
+    def _run(self, *args):
+        with self.session.group("Fit"):
+            result, new_graph = self._run_steps(*args)
+        if new_graph:
+            self.ctx.open_item.emit(self.ctx.project.by_name("graphs", new_graph).id)
+        return result
+
+    def _run_steps(self, table, x, y, model, title, previous, graph, settings):
         new_graph = None
         if graph is None:  # fitting from a table: make the graph too
             existing = self._graph_showing(table, y)
@@ -317,9 +324,7 @@ class FitPanel(Page):
             stem = previous.name.rstrip("0123456789 ")
             if stem in automatic and stem != title:  # keep names that the user chose
                 self.session.rename(previous.name, self.ctx.project.unique_name(title))
-        if new_graph:
-            self.ctx.open_item.emit(self.ctx.project.by_name("graphs", new_graph).id)
-        return result
+        return result, new_graph
 
     def _graph_showing(self, table: str, y: str) -> str | None:
         column = self.ctx.project.by_name("tables", table).column(y)
