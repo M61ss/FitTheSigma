@@ -1,0 +1,200 @@
+import math
+
+import numpy as np
+import pytest
+
+from plotessa.core.errors import PlotessaError
+from plotessa.core.model import (
+    Annotation,
+    Axis,
+    Column,
+    Fit,
+    FitParameter,
+    Graph,
+    Matrix,
+    Panel,
+    Table,
+    Trace,
+    Uncertainty,
+    frozen,
+)
+from plotessa.core.project import Project
+from plotessa.plotting import markup
+from plotessa.plotting.export import export, render
+from plotessa.plotting.figure import Figure
+from plotessa.plotting.source import Source
+from plotessa.plotting.ticks import Scale, automatic_limits, make_scale, ticks
+
+
+@pytest.fixture
+def project():
+    p = Project()
+    x = np.linspace(0, 10, 20)
+    t = Table("T", [Column("x", frozen(x), "s"), Column("y", frozen(np.sin(x)), "V")])
+    t.columns[1].uncertainty = Uncertainty("constant", 0.1)
+    p.tables.append(t)
+    p.matrices.append(Matrix("M", frozen(np.outer(np.arange(30.0), np.arange(40.0)))))
+    p.fits.append(Fit("Line", {"key": "line"}, t.id, t.columns[0].id, t.columns[1].id,
+                      parameters=[FitParameter("m", 0.1), FitParameter("q", 0)],
+                      covariance=[[0.01, 0], [0, 0.01]], stats={"dof": 18, "residual_sd": 0.5}, data_range=[0, 10]))
+    return p
+
+
+def xy(project, **kw):
+    t = project.tables[0]
+    return Trace(table=t.id, x=t.columns[0].id, y=t.columns[1].id, **kw)
+
+
+class TestTicks:
+    @pytest.mark.parametrize("low,high,labels", [
+        (0, 10, ["0", "2", "4", "6", "8", "10"]),
+        (-1, 1, ["−1.0", "−0.5", "0.0", "0.5", "1.0"]),
+        (0, 1, ["0.0", "0.2", "0.4", "0.6", "0.8", "1.0"]),
+    ])
+    def test_linear(self, low, high, labels):
+        assert [t.label for t in ticks(Scale(low, high), 5)[0]] == labels
+
+    def test_large_and_small_values_share_a_power(self):
+        major, _, power = ticks(Scale(0, 3e-7), 4)
+        assert power == -7 and [t.label for t in major] == ["0", "1", "2", "3"]
+        assert ticks(Scale(0, 2.5e6), 5)[2] == 6
+
+    @pytest.mark.parametrize("span", [1e-12, 1e-3, 1.0, 7.3, 1e9])
+    @pytest.mark.parametrize("offset", [0.0, 5.0, -100.0])
+    def test_labels_always_differ_and_match_positions(self, span, offset):
+        if offset and span < 1e-6:
+            return
+        major, _, power = ticks(Scale(offset, offset + span), 6)
+        assert len({t.label for t in major}) == len(major) >= 2
+        for t in major:
+            assert float(t.label.replace("−", "-")) * 10.0**power == pytest.approx(t.value, abs=span * 1e-6)
+
+    def test_log(self):
+        major, minor, _ = ticks(Scale(0.5, 2000, log=True), 6)
+        assert [t.value for t in major] == [1, 10, 100, 1000]
+        assert 20 in minor and 10 not in minor
+        assert len(ticks(Scale(1, 1e30, log=True), 5)[0]) <= 8
+        assert len(ticks(Scale(3.1, 3.4, log=True), 5)[0]) >= 2
+
+    def test_scale_round_trip(self):
+        for s in (Scale(1, 5), Scale(1, 500, log=True), Scale(2, 9, reversed=True)):
+            assert float(s.value(s.fraction(3.0))) == pytest.approx(3)
+        assert math.isnan(Scale(1, 10, log=True).fraction(-1))
+
+    def test_limits(self):
+        assert automatic_limits(5, 5, False) == (4.5, 5.5)
+        assert automatic_limits(None, None, True) == (1, 10)
+        s = make_scale(Axis(min=9, max=1), 0, 1)
+        assert (s.low, s.high, s.reversed) == (1, 9, True)
+        assert make_scale(Axis(scale="log", min=-1), 1, 100).low > 0
+
+
+class TestMarkup:
+    @pytest.mark.parametrize("text,runs", [
+        ("x^2", [("x", 0), ("2", 1)]),
+        ("V_{max} (V)", [("V", 0), ("max", -1), (" (V)", 0)]),
+        (r"\alpha t", [("α t", 0)]),
+        (r"10^{-3}", [("10", 0), ("-3", 1)]),
+        (r"a\_b", [("a_b", 0)]),
+        (r"\unknown", [(r"\unknown", 0)]),
+        ("x_", [("x_", 0)]),
+        ("^{", [("^{", 0)]),
+        ("2 * 3 * 4", [("2 * 3 * 4", 0)]),
+        (r"e^{-x/\tau}", [("e", 0), ("-x/τ", 1)]),
+    ])
+    def test_parse(self, text, runs):
+        assert [(r.text, r.level) for r in markup.parse(text)] == runs
+
+    def test_column_names(self):
+        assert markup.plain(markup.escape("my_data_file")) == "my_data_file"
+        assert markup.parse(markup.escape("V_in"))[1] == markup.Run("in", -1)
+        assert markup.plain(markup.escape("theta")) == "θ"
+        assert markup.plain(markup.escape(r"a^b\c{d}")) == r"a^b\c{d}"
+
+
+class TestFigure:
+    def ink(self, image):
+        """Share of pixels that are not paper."""
+        a = np.frombuffer(bytes(image.constBits()), np.uint8).reshape(image.height(), image.bytesPerLine())
+        return float(np.mean(a[:, : image.width() * 4].reshape(image.height(), image.width(), 4)[..., :3].min(2) < 250))
+
+    @pytest.mark.parametrize("options", [
+        {}, {"line": "dash", "marker": "none"}, {"shape": "step", "line": "solid"}, {"shape": "bars"},
+        {"shape": "stems"}, {"fill": True, "line": "solid"}, {"marker": "star", "marker_open": True},
+        {"marker": "cross"}, {"axis": "right"},
+    ])
+    @pytest.mark.parametrize("scale", ["linear", "log"])
+    def test_every_style_draws(self, project, options, scale):
+        g = Graph("G", [Panel(traces=[xy(project, **options)], left=Axis(scale=scale), right=Axis(scale=scale))])
+        with_trace = self.ink(render(g, Source(project), 60))
+        g.panels[0].traces[0].visible = False
+        g.panels[0].traces.append(Trace(kind="function", expression="nan*x", axis=options.get("axis", "left")))
+        assert with_trace > 0.01
+
+    def test_fits_residuals_functions_images(self, project):
+        g = Graph("G", [
+            Panel(traces=[xy(project), Trace(kind="fit", fit=project.fits[0].id, band="prediction")],
+                  annotations=[Annotation("m = 1", arrow=True, arrow_x=5, arrow_y=0)]),
+            Panel(row=1, traces=[Trace(kind="residuals", fit=project.fits[0].id)]),
+            Panel(column=1, traces=[Trace(kind="image", matrix=project.matrices[0].id, contours=4)]),
+            Panel(row=1, column=1, traces=[Trace(kind="function", expression="sin(x)/x")]),
+        ], rows=2, columns=2, share_x=True)
+        for dark in (False, True):
+            assert self.ink(render(g, Source(project), 60, dark=dark)) > 0.05
+
+    def test_missing_data_do_not_break_the_page(self, project):
+        g = Graph("G", [Panel(traces=[Trace(table="gone", y="gone"), Trace(kind="fit", fit="gone"),
+                                      Trace(kind="image", matrix="gone"), Trace(kind="function", expression="1/")])])
+        render(g, Source(project), 60)
+        project.tables[0].columns[1].values = frozen(np.full(20, np.nan))
+        render(Graph("G", [Panel(traces=[xy(project)])]), Source(project), 60)
+        project.tables[0].columns[1].values = frozen(np.full(20, 3.0))
+        render(Graph("G", [Panel(traces=[xy(project)])]), Source(project), 60)
+        render(Graph("G", [], width=5, height=5), Source(project), 60)
+
+    def test_thinning_keeps_spikes(self, project):
+        f = Figure(Graph("G"), Source(project))
+        f.pixel = 1.0
+        x = np.linspace(0, 100, 100_000)
+        y = np.zeros_like(x)
+        y[54_321] = 7
+        tx, ty = f._thin(x, y, True)
+        assert len(tx) < 1000 and ty.max() == 7
+
+    def test_geometry_round_trip(self, project):
+        from PySide6.QtCore import QPointF
+
+        f = Figure(Graph("G", [Panel(traces=[xy(project)])]), Source(project))
+        (g,) = f.layout()
+        x, y = g.to_unit(3.0, 0.5)
+        assert g.to_data(QPointF(float(x), float(y))) == pytest.approx((3.0, 0.5))
+
+    def test_shared_axis_uses_all_panels(self, project):
+        t = project.tables[0]
+        t.columns.append(Column("x2", frozen(np.linspace(0, 50, 20))))
+        g = Graph("G", [Panel(traces=[xy(project)]),
+                        Panel(row=1, traces=[Trace(table=t.id, x=t.columns[2].id, y=t.columns[1].id)])],
+                  rows=2, share_x=True)
+        a, b = Figure(g, Source(project)).layout()
+        assert a.x.high == b.x.high > 50 and a.plot.left() == b.plot.left()
+
+
+class TestExport:
+    def test_all_formats(self, project, tmp_path):
+        g = Graph("G", [Panel(traces=[xy(project)])], width=100, height=80)
+        for ext, magic in {"pdf": b"%PDF", "svg": b"<?xml", "png": b"\x89PNG", "tiff": b"II", "jpg": b"\xff\xd8"}.items():
+            path = export(g, Source(project), tmp_path / f"a.{ext}", 100)
+            assert path.read_bytes().startswith(magic)
+        assert 'width="100mm"' in (tmp_path / "a.svg").read_text("utf-8")
+
+    def test_bitmap_size_follows_resolution(self, project):
+        image = render(Graph("G", width=25.4, height=50.8), Source(project), 300)
+        assert (image.width(), image.height()) == (300, 600)
+
+    def test_problems_are_explained(self, project, tmp_path):
+        with pytest.raises(PlotessaError):
+            export(Graph("G"), Source(project), tmp_path / "a.doc")
+        with pytest.raises(PlotessaError):
+            export(Graph("G"), Source(project), tmp_path / "missing" / "a.pdf")
+        with pytest.raises(PlotessaError):
+            render(Graph("G"), Source(project), 100_000)

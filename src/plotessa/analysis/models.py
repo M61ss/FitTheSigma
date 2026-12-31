@@ -328,3 +328,29 @@ def build(spec: dict) -> Model:
         raise PlotessaError(f"Unknown fit function: {key}")
     model.spec = dict(spec)
     return model
+
+
+def parameter_unit(model: Model, name: str, x_unit: str, y_unit: str) -> str:
+    """Unit of a parameter, worked out from the units of the data. Empty if unknown."""
+    if model.key == "custom":
+        return ""
+    stem = name.split("_")[0].rstrip("0123456789") if name not in ("y0", "y1", "x0") else name
+    if model.key in ("poly", "multi_peak") and stem in ("a", "b") and "_" not in name:
+        degree = int(name[1:])
+        if degree == 0:
+            return y_unit
+        power = {1: "", 2: "²", 3: "³"}.get(degree, f"^{degree}")
+        return f"{y_unit or '1'}/{x_unit}{power}" if x_unit else ""
+    if model.key == "power" or (model.key == "log" and name == "b"):
+        return y_unit if model.key == "log" else ""
+    if model.key == "hill" and name == "n" or name == "s":
+        return ""
+    if name == "m":
+        return f"{y_unit or '1'}/{x_unit}" if x_unit else y_unit
+    if stem in ("A", "y0", "y1", "q", "c", "a"):
+        return y_unit
+    if stem in ("tau", "mu", "sigma", "x0", "w", "gamma", "x", "k"):
+        return x_unit
+    if name == "omega":
+        return f"rad/{x_unit}" if x_unit else "rad"
+    return "rad" if name == "phi" else ""

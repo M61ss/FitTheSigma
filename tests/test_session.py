@@ -1,0 +1,195 @@
+import os
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+from plotessa.core.errors import PlotessaError
+from plotessa.core.model import to_dict
+from plotessa.session import Session
+
+
+@pytest.fixture
+def sp():
+    s = Session()
+    x = np.linspace(0, 10, 50)
+    y = 2 * x + 1 + np.random.default_rng(0).normal(0, 0.1, 50)
+    s.new_table("Data", {"t (s)": x, "V (V)": y})
+    s.column("Data", "V", uncertainty=0.1)
+    return s
+
+
+def shape(session):
+    """Project contents without random ids."""
+    ids = {}
+
+    def clean(v):
+        if isinstance(v, dict):
+            return {k: clean(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [clean(x) for x in v]
+        if isinstance(v, np.ndarray):
+            return [None if isinstance(x, float) and np.isnan(x) else x for x in v.tolist()]
+        if isinstance(v, str) and len(v) == 12 and all(c in "0123456789abcdef" for c in v):
+            return ids.setdefault(v, len(ids))
+        return v
+    return clean([to_dict(i) for i in session.project.items()])
+
+
+def test_history_is_a_script_that_repeats_the_session():
+    a = Session()
+    a.new_table("Data", {"t (s)": [0, 1, 2, 3], "V (V)": [1.0, 3.1, 4.9, 7.2]})
+    a.add_column("Data", "P", formula="V^2", unit="V²")
+    a.column("Data", column="V", uncertainty="5%", name="U")
+    a.set_cells("Data", 4, 0, [["4", "9,1"]])
+    a.exclude("Data", [1])
+    g = a.plot("Data", "t", ["U", "P"], style="both")
+    a.fit("Data", "t", "U", "line", graph=g, residuals=True, band="confidence", start={"m": 1})
+    a.fit("Data", "t", "P", "poly", degree=2, hold={"a0": 1})
+    a.axis(g, "left", scale="log", label="U")
+    a.style(g, 0, color="#112233")
+    a.annotate(g, "hello", 0.1, 0.2)
+    a.analyze("derivative", "Data", "t", "U", plot=True)
+    a.sort("Data", "t", descending=True)
+    a.rename("Data", "Run 1")
+    b = Session()
+    exec("\n".join(a.history), {"sp": b, "np": np})
+    assert shape(a) == shape(b)
+
+
+def test_every_step_can_be_undone(sp):
+    before = shape(sp)
+    g = sp.plot("Data", "t", "V")
+    sp.fit("Data", "t", "V", graph=g)
+    sp.undo()
+    sp.undo()
+    assert shape(sp) == before
+
+
+def test_failed_commands_leave_no_trace(sp):
+    before, history = shape(sp), list(sp.history)
+    for action in (lambda: sp.plot("Data", "t", "nope"), lambda: sp.fit("Data", "t", "V", "gauss", hold={"q": 1}),
+                   lambda: sp.column("Data", "V", formula="1 +"), lambda: sp.style("nope"),
+                   lambda: sp.column("Data", "V", color="red"), lambda: sp.rename("Data", " ")):
+        with pytest.raises(PlotessaError):
+            action()
+    assert shape(sp) == before and sp.history == history
+
+
+def test_fit_results_units_and_refit(sp):
+    g = sp.plot("Data", "t", "V")
+    f = sp.fit("Data", "t", "V", name="F", graph=g, residuals=True)
+    assert f["m"] == pytest.approx(2, abs=0.05) and f.stats["p_value"] > 0.001
+    assert [p.unit for p in sp.project.fits[0].parameters] == ["V/s", "V"]
+    assert f(0) == pytest.approx(f["q"])
+    sp.fit("Data", "t", "V", "poly", name="F", graph=g, residuals=True, degree=2)
+    assert len(sp.project.fits) == 1
+    assert len(sp.project.graphs[0].panels) == 2 and len(sp.project.graphs[0].panels[0].traces) == 2
+
+
+def test_fit_becomes_outdated_when_data_change(sp):
+    sp.fit("Data", "t", "V")
+    fit = sp.project.fits[0]
+    assert not sp.outdated(fit)
+    sp.column("Data", "V", unit="mV")
+    assert not sp.outdated(sp.project.fits[0])
+    sp.exclude("Data", [3])
+    assert sp.outdated(sp.project.fits[0])
+
+
+def test_excluded_rows_and_range_are_respected(sp):
+    sp.exclude("Data", [0, 1])
+    assert sp.fit("Data", "t", "V", x_max=5).stats["points"] == 23
+
+
+def test_deleting_a_table_cleans_graphs_and_fits(sp):
+    g = sp.plot("Data", "t", "V")
+    sp.fit("Data", "t", "V", graph=g)
+    sp.delete("Data")
+    assert not sp.project.fits and not sp.project.graphs[0].panels[0].traces
+
+
+def test_cells(sp):
+    sp.set_cells("Data", 60, 2, [["a", "1"], ["b"]])
+    t = sp.project.tables[0]
+    assert t.rows == 62 and t.columns[2].is_text and not t.columns[3].is_text
+    with pytest.raises(PlotessaError, match="not a number"):
+        sp.set_cells("Data", 0, 0, [["abc"]])
+    sp.add_column("Data", "f", formula="t*2")
+    with pytest.raises(PlotessaError, match="formula"):
+        sp.set_cells("Data", 0, 4, [["1"]])
+
+
+def test_rows_and_exclusions_move_together(sp):
+    sp.exclude("Data", [5, 10])
+    sp.delete_rows("Data", [0, 7])
+    assert sp.project.tables[0].excluded == [4, 8]
+    sp.insert_rows("Data", 5, 2)
+    assert sp.project.tables[0].excluded == [4, 10] and sp.project.tables[0].rows == 50
+    marked = sp.table("Data")["t"][4]
+    sp.sort("Data", "t", descending=True)
+    values = sp.table("Data")["t"][sp.project.tables[0].excluded]
+    assert marked in values
+    assert np.isnan(sp.table("Data")["t"][-1])
+
+
+def test_layout_and_panels(sp):
+    g = sp.plot("Data", "t", "V")
+    sp.layout(g, 2, 2)
+    assert len(sp.project.graphs[0].panels) == 4 and sp.project.graphs[0].panels[0].traces
+    sp.plot("Data", "t", "V", graph=g, panel=3)
+    with pytest.raises(PlotessaError):
+        sp.layout(g, 1, 1)
+    sp.layout(g, 1, 2)
+    assert [len(p.traces) for p in sp.project.graphs[0].panels] == [1, 1]
+
+
+def test_script_view_of_tables(sp):
+    t = sp.table("Data")
+    t["W"] = t["V"] * 2
+    assert t.columns == ["t", "V", "W"] and len(t) == 50
+    t["V"][0] = 99  # a copy: the project is not touched
+    assert t["V"][0] != 99
+    source = np.zeros(50)
+    t["Z"] = source
+    source[0] = 5
+    assert t["Z"][0] == 0
+
+
+def test_analysis_creates_tables_and_plots(sp):
+    out = sp.analyze("histogram", "Data", None, "V", plot=True, bins=7)
+    table = sp.project.by_name("tables", out.table)
+    assert table.rows == 7 and table.sigma(table.columns[1]) is not None
+    assert sp.project.by_name("graphs", out.graph)
+    assert sp.analyze("describe", "Data", "t", "V").numbers["Points"] == 50
+
+
+def test_matrix_profile_and_plot(sp):
+    sp.new_matrix("M", np.outer([1, 2, 3], [1, 10]))
+    sp.plot_matrix("M", contours=3)
+    assert sp.table(sp.profile("M", "x", at=2))["z"].tolist() == [3, 30]
+    assert sp.table(sp.profile("M", "y"))["z"].tolist() == [5.5, 11, 16.5]
+
+
+def test_export_without_an_application(tmp_path):
+    """Using the package from a plain Python script must not crash."""
+
+    code = ("from plotessa.session import Session; s = Session(); s.new_table('T', {'x': [1, 2], 'y': [1, 2]});"
+            f"s.export(s.plot('T', 'x', 'y'), {str(tmp_path / 'a.pdf')!r})")
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60,
+                   env={**os.environ, "PYTHONPATH": "src"})
+    assert (tmp_path / "a.pdf").stat().st_size > 1000
+
+
+def test_save_open_export(sp, tmp_path):
+    g = sp.plot("Data", "t", "V")
+    sp.fit("Data", "t", "V", graph=g)
+    before = shape(sp)
+    sp.save(tmp_path / "p.plotessa")
+    other = Session()
+    other.open(tmp_path / "p.plotessa")
+    assert shape(other) == before and not other.outdated(other.project.fits[0])
+    other.export(g, tmp_path / "f.pdf")
+    other.export("Data", tmp_path / "d.csv")
+    assert other.load(tmp_path / "d.csv") == ["d"]

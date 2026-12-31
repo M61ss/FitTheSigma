@@ -35,7 +35,8 @@ class Output:
     columns: list[tuple[str, str, np.ndarray]] = field(default_factory=list)
     numbers: dict[str, object] = field(default_factory=dict)
     plot: str = ""  # line | bars | points: how to draw the second column against the first
-    text: str = ""
+    table: str = ""  # set by the session: where the columns went, and their graph
+    graph: str = ""
 
 
 @dataclass(frozen=True)
