@@ -1,5 +1,5 @@
 name: Something does not work
-description: Report a bug. English or Italian are both fine.
+description: Report a bug.
 labels: [bug]
 body:
   - type: textarea

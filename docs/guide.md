@@ -1,7 +1,5 @@
 # User guide
 
-[Italiano](guida.md)
-
 Plotessa takes you from measurements to a finished figure: import data, plot them, fit a function,
 export. This page follows that path, then covers analysis, scripts and every shortcut.
 

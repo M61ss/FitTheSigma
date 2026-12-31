@@ -1,10 +1,9 @@
-"""The code in the guides must run, and the guides must match the app."""
+"""The code in the guide must run, and the guide must match the app."""
 
 import re
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from plotessa.analysis import models
 from plotessa.analysis.operations import OPERATIONS
@@ -15,18 +14,16 @@ from plotessa.session import Session
 DOCS = Path(__file__).parent.parent / "docs"
 
 
-@pytest.mark.parametrize("name", ["guide.md", "guida.md"])
-def test_examples_in_the_guide_run(name, capsys):
+def test_examples_in_the_guide_run(capsys):
     space = {"sp": Session(), "np": np}
-    blocks = re.findall(r"```python\n(.*?)```", (DOCS / name).read_text("utf-8"), re.DOTALL)
+    blocks = re.findall(r"```python\n(.*?)```", (DOCS / "guide.md").read_text("utf-8"), re.DOTALL)
     assert len(blocks) >= 5
     for block in blocks:
         exec(block, space)
 
 
-@pytest.mark.parametrize("name", ["guide.md", "guida.md"])
-def test_guide_names_everything(name):
-    text = (DOCS / name).read_text("utf-8")
+def test_guide_names_everything():
+    text = (DOCS / "guide.md").read_text("utf-8")
     wanted = {m.key for m in models.CATALOGUE} | {"poly", "multi_peak"} | set(OPERATIONS)
     wanted |= {k for k in CONSTANTS if k not in ("nan", "inf")} | {s for g in FILTERS.values() for s in g} - {".jpeg", ".tiff"}
     assert [w for w in sorted(wanted) if f"`{w}`" not in text] == []

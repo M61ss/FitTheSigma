@@ -1,7 +1,7 @@
 # Contributing
 
 Thank you for helping. Bug reports, data files that are read badly, translations, documentation and code are all
-welcome. You can write in English or Italian. Everyone is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
+welcome. Please write in English. Everyone is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 - [Reporting a problem](#reporting-a-problem)
 - [Setting up](#setting-up)
@@ -63,12 +63,12 @@ click in ui/  ->  Session method (@command)  ->  Project.edit (one undo step)  -
 
 So the interface never changes the project directly: it calls a `Session` method, which scripts can call too. This is
 what makes undo, the history and scripts work for every feature without extra code.
-[docs/architettura.md](docs/architettura.md) explains each part and the reasons behind it (in Italian).
+[docs/architecture.md](docs/architecture.md) explains each part and the reasons behind it.
 
 ## Recipes
 
 **A fit function.** Add an entry to `CATALOGUE` in `analysis/models.py`: formula, parameters, function and a way to guess
-the starting values. It appears in the panel and in `sp.fit` by itself. Add it to the guides. `tests/test_fitting.py`
+the starting values. It appears in the panel and in `sp.fit` by itself. Add it to the guide. `tests/test_fitting.py`
 checks that every function finds its own parameters again.
 
 **An analysis operation.** Write a function that takes `Data` and options and returns `Output` in `analysis/operations.py`,
@@ -98,7 +98,7 @@ the history can be read and run again. Raise `PlotessaError` with a sentence tha
 ## Tests
 
 `python -m pytest -n auto` runs all of them without showing windows. Interface tests press real keys and buttons
-(`tests/test_ui.py`). Others check that every text is translated and that the code in the guides runs.
+(`tests/test_ui.py`). Others check that every text is translated and that the code in the guide runs.
 
 A bug fix comes with a test that fails without it.
 

@@ -1,5 +1,5 @@
 name: Idea or missing feature
-description: Something you need for your work. English or Italian are both fine.
+description: Something you need for your work.
 labels: [enhancement]
 body:
   - type: textarea

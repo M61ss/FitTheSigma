@@ -19,8 +19,8 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from plotessa.app import Application  # noqa: E402
 from plotessa.ui.settings import Settings  # noqa: E402
 
-SHOTS = [("pendulum", 0, "light", "fit_panel", "en"), ("spectrum", 2, "dark", "fit_panel", "en"),
-         ("diffraction", 3, "dark", "properties", "en"), ("pendolo", 0, "light", "fit_panel", "it")]
+SHOTS = [("pendulum", 0, "light", "fit_panel"), ("spectrum", 2, "dark", "fit_panel"),
+         ("diffraction", 3, "dark", "properties")]
 
 
 def main() -> None:
@@ -28,8 +28,8 @@ def main() -> None:
     settings = Settings()
     settings["language"], settings["theme"] = "en", "light"
     application = Application(qt, settings)
-    for name, example, theme, tool, language in SHOTS:
-        settings["theme"], settings["language"] = theme, language
+    for name, example, theme, tool in SHOTS:
+        settings["theme"] = theme
         application._configure()
         window = application._window()
         window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)

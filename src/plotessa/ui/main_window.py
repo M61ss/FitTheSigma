@@ -397,8 +397,7 @@ class MainWindow(QMainWindow):
             a(examples, title, lambda i=i: self.example(i), key=f"example:{i}")
         a(m, "Start page", self.show_welcome)
         m.addSeparator()
-        guide = "guida" if i18n.language == "it" else "guide"
-        a(m, "User guide", lambda: QDesktopServices.openUrl(QUrl(f"{REPOSITORY}/blob/main/docs/{guide}.md")))
+        a(m, "User guide", lambda: QDesktopServices.openUrl(QUrl(f"{REPOSITORY}/blob/main/docs/guide.md")))
         a(m, "Report a problem", lambda: QDesktopServices.openUrl(QUrl(f"{REPOSITORY}/issues/new/choose")))
         a(m, "About", lambda: dialogs.AboutDialog(self).exec())
 

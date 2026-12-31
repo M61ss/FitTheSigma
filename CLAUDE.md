@@ -1,7 +1,7 @@
 # Plotessa: notes for coding agents
 
-Open-source desktop app for data analysis and figures (Python, PySide6). Read `docs/STATO.md` for where the work stands,
-`docs/architettura.md` for how it is built, `CONTRIBUTING.md` for recipes and rules.
+Open-source desktop app for data analysis and figures (Python, PySide6). Read `docs/status.md` for where the work stands,
+`docs/architecture.md` for how it is built, `CONTRIBUTING.md` for recipes and rules.
 
 ## Commands
 
@@ -32,4 +32,5 @@ python packaging/build.py                        # stand-alone app plus self-tes
   not work and hangs.
 - Windows closed in a loop without a running event loop are not deleted: see the fixture in `tests/test_ui.py`.
 
-The owner writes in Italian: answer in Italian. Texts in the code are English.
+Everything in the repository is in English: code, comments, documents, examples, commits and pull requests. The only exception is
+the translation of the interface (`locales/` and the installer texts). The owner writes in Italian: answer them in Italian.

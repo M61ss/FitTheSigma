@@ -4,8 +4,6 @@
 
 [![Tests](https://github.com/M61ss/Plotessa/actions/workflows/tests.yml/badge.svg)](https://github.com/M61ss/Plotessa/actions/workflows/tests.yml)
 
-[Italiano](README.it.md)
-
 A free desktop app for scientific data: import measurements, fit them with their uncertainties, and export figures ready
 for a paper or a lab report. For Windows, macOS and Linux.
 
