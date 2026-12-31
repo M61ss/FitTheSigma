@@ -60,7 +60,18 @@ def apply(app: QApplication, preference: str) -> Theme:
     return t
 
 
+def _picture(t: Theme, name: str, color: str) -> str:
+    """Style sheets can only show images from files, so small icons are written next to the settings."""
+    from plotessa.ui import icons
+    from plotessa.ui.settings import config_dir
+
+    path = config_dir() / f"{name}-{'dark' if t.dark else 'light'}.png"
+    icons.pixmap(name, 24, color).save(str(path))
+    return path.as_posix()
+
+
 def _sheet(t: Theme) -> str:
+    arrow, check = _picture(t, "down", t.muted), _picture(t, "check", t.accent_ink)
     return f"""
 QMainWindow, QDialog {{ background: {t.window}; }}
 QWidget#side {{ background: {t.panel}; }}
@@ -96,9 +107,18 @@ QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border
 QLineEdit[invalid="true"] {{ border-color: {t.error}; }}
 QLineEdit:disabled, QComboBox:disabled {{ color: {t.muted}; background: {t.panel}; }}
 QPlainTextEdit#editor, QPlainTextEdit#console {{ border: none; border-radius: 0; }}
-QComboBox::drop-down {{ border: none; width: 18px; }}
+QToolButton[role="section"]:hover {{ color: {t.accent}; }}
+QComboBox::drop-down {{ border: none; width: 20px; }}
+QComboBox::down-arrow {{ image: url("{arrow}"); width: 12px; height: 12px; }}
 QComboBox QAbstractItemView {{ background: {t.field}; border: 1px solid {t.line}; selection-background-color: {t.soft};
   selection-color: {t.ink}; outline: none; }}
+QCheckBox {{ spacing: 7px; }}
+QCheckBox::indicator, QListView::indicator {{ width: 14px; height: 14px; border: 1px solid {t.muted}; border-radius: 3px;
+  background: {t.field}; }}
+QCheckBox::indicator:hover {{ border-color: {t.accent}; }}
+QCheckBox::indicator:checked, QListView::indicator:checked {{ background: {t.accent}; border-color: {t.accent};
+  image: url("{check}"); }}
+QCheckBox:focus {{ color: {t.accent}; }}
 QTreeView, QListView, QTableView {{ background: {t.panel}; border: none; outline: none;
   selection-background-color: {t.soft}; selection-color: {t.ink}; }}
 QTreeView::item {{ padding: 4px 2px; border: none; }}
@@ -140,7 +160,7 @@ QLabel[role="heading"] {{ font-weight: 600; }}
 QLabel[role="error"] {{ color: {t.error}; }}
 QLabel[role="warning"] {{ color: {t.warning}; }}
 QLabel[role="title"] {{ font-size: 22px; font-weight: 600; }}
-QToolButton[role="section"] {{ font-weight: 600; border: none; border-top: 1px solid {t.line}; border-radius: 0;
+QToolButton[role="section"], QToolButton[role="section"]:checked {{ background: transparent; font-weight: 600; border: none; border-top: 1px solid {t.line}; border-radius: 0;
   padding: 8px 4px; text-align: left; }}
 QFrame#banner {{ background: {t.ink}; border-radius: 6px; }}
 QFrame#banner QLabel {{ color: {t.panel}; }}

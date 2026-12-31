@@ -332,6 +332,7 @@ class Annotation:
     frame: bool = False
     size: float = 0.0  # 0: figure size
     color: str = "ink"
+    source: str = ""  # the fit whose results this text shows
     id: str = field(default_factory=new_id)
 
 

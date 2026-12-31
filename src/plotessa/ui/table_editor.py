@@ -149,7 +149,7 @@ class Grid(QTableView):
         self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.verticalHeader().setDefaultSectionSize(24)
-        self.horizontalHeader().setDefaultSectionSize(112)
+        self.horizontalHeader().setDefaultSectionSize(98)
         self.horizontalHeader().setHighlightSections(True)
         self.horizontalHeader().setMinimumHeight(44)
 

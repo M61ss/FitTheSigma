@@ -90,9 +90,14 @@ def ticks(scale: Scale, target: int) -> tuple[list[Tick], list[float], int]:
     target = max(2, target)
     if scale.log:
         return (*_log_ticks(scale, target), 0)
-    step, minor = nice_step((scale.high - scale.low) / target)
-    first = math.ceil(scale.low / step - 1e-9)
-    last = math.floor(scale.high / step + 1e-9)
+    raw = (scale.high - scale.low) / target
+    while True:  # an axis with a single label cannot be read
+        step, minor = nice_step(raw)
+        first = math.ceil(scale.low / step - 1e-9)
+        last = math.floor(scale.high / step + 1e-9)
+        if last > first:
+            break
+        raw = step * 0.49
     values = [k * step for k in range(first, last + 1)]
     small = step / minor
     k0, k1 = math.ceil(scale.low / small - 1e-9), math.floor(scale.high / small + 1e-9)

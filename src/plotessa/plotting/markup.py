@@ -17,6 +17,7 @@ SYMBOLS = {
     "ge": "≥", "ne": "≠", "propto": "∝", "sqrt": "√", "partial": "∂", "int": "∫", "sum": "∑", "hbar": "ħ",
     "angstrom": "Å", "rightarrow": "→", "leftarrow": "←", "parallel": "∥", "perp": "⊥",
 }
+GREEK = {k for k, v in SYMBOLS.items() if "Α" <= v <= "ω"}
 _ESCAPABLE = "_^*\\{}"
 
 
@@ -86,8 +87,8 @@ def escape(name: str) -> str:
     """Prepare a column name for a figure: V_in becomes V with a subscript, my_data_file stays."""
     if re.fullmatch(r"\\?[^\W\d_]{1,7}_[A-Za-z0-9]{1,5}", name):
         base, sub = name.split("_")
-        return f"\\{base}_{{{sub}}}" if base in SYMBOLS else f"{base}_{{{sub}}}"
-    if name in SYMBOLS and len(name) > 2:
+        return f"\\{base}_{{{sub}}}" if base in GREEK else f"{base}_{{{sub}}}"
+    if name in GREEK:
         return "\\" + name
     return re.sub(r"([_^*{}])", r"\\\1", name.replace("\\", "\\\\"))
 

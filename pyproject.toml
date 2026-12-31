@@ -23,7 +23,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6", "pyinstaller>=6.10"]
+dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "pyinstaller>=6.10"]
 
 [project.gui-scripts]
 plotessa = "plotessa.app:main"

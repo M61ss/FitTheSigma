@@ -509,9 +509,10 @@ class Session:
         data = m.values if along == "x" else m.values.T
         values = np.nanmean(data, axis=0) if at is None else data[int(np.argmin(np.abs(other - at)))]
         label, unit = readers.split_unit(m.x_label if along == "x" else m.y_label)
+        z_label, z_unit = readers.split_unit(m.z_label)
         name = self.project.unique_name(f"{m.name} {along}")
         self.project.tables.append(Table(name, [Column(label or along, frozen(axis), unit),
-                                                Column("z", frozen(values.copy()), readers.split_unit(m.z_label)[1])]))
+                                                Column(z_label or "z", frozen(values.copy()), z_unit)]))
         return name
 
     # --- graphs -----------------------------------------------------------------------

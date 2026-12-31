@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QSignalBlocker, QSize, Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QListWidget,
@@ -58,6 +58,10 @@ class Page(QScrollArea):
         self.column.setContentsMargins(10, 6, 10, 12)
         self.column.setSpacing(2)
         self.setWidget(inner)
+
+    def minimumSizeHint(self) -> QSize:
+        """Wide enough for the controls: the panel scrolls down, never sideways."""
+        return QSize(self.widget().minimumSizeHint().width() + 14, 120)
 
     def section(self, title: str, expanded: bool = True) -> Section:
         s = Section(tr(title), expanded)
@@ -220,15 +224,15 @@ class GraphPage(Page):
         super().__init__(ctx)
         s = self.section("Data on this panel")
         self.traces = QListWidget()
-        self.traces.setMinimumHeight(64)
+        self.traces.setMinimumHeight(84)
         self.traces.setMaximumHeight(150)
         self.traces.setAccessibleName(tr("Data on this panel"))
         self.traces.currentRowChanged.connect(lambda row: row >= 0 and ctx.select(trace=row))
         self.traces.itemChanged.connect(self._visibility)
         s.wide(self.traces)
         row = QHBoxLayout()
-        row.addWidget(button(tr("Add data…"), self._add_data, "plus"))
-        row.addWidget(button(tr("Add function…"), self._add_function, "formula"))
+        row.addWidget(button(tr("Data…"), self._add_data, "plus", tip=tr("Add data")))
+        row.addWidget(button(tr("Function…"), self._add_function, "plus", tip=tr("Add function")))
         row.addStretch()
         row.addWidget(tool("delete", tr("Remove from the graph"), self._remove))
         s.wide(row)
@@ -458,14 +462,15 @@ class GraphPage(Page):
                 w.set_value(getattr(trace, key))
         elif trace:
             curve = trace.kind in ("fit", "function")
-            form = self.look.form
+            form, data = self.look.form, None if curve else source.series(trace)
             for w, shown in ((self.expression, trace.kind == "function"), (self.shape, not curve), (self.marker, not curve),
                              (self.marker_size, not curve and trace.marker != "none"),
                              (self.line_width, curve or trace.line != "none" or trace.shape == "stems"),
                              (self.band, trace.kind == "fit"), (self.level, trace.kind == "fit" and trace.band != "none"),
                              (self.open, not curve and trace.marker not in ("none", "plus", "cross", "dot")),
                              (self.fill, not curve and trace.shape in ("line", "step")),
-                             (self.y_errors, not curve), (self.x_errors, not curve), (self.in_range, trace.kind == "fit"),
+                             (self.y_errors, bool(data and data.sy is not None)),
+                             (self.x_errors, bool(data and data.sx is not None)), (self.in_range, trace.kind == "fit"),
                              (self.line, curve or trace.shape in ("line", "step"))):
                 form.setRowVisible(w, shown)
             self.name.set_text(trace.label)

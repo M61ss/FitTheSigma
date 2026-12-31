@@ -99,6 +99,7 @@ class FigureView(QWidget):
         ratio = self.devicePixelRatioF()
         self._cache = QPixmap(max(1, math.ceil(page.width() * ratio)), max(1, math.ceil(page.height() * ratio)))
         self._cache.setDevicePixelRatio(ratio)
+        self._cache.fill(Qt.GlobalColor.transparent)  # the last row can be only partly covered by the figure
         painter = QPainter(self._cache)
         painter.scale(scale, scale)
         dark = theme.current.dark and self.ctx.settings["figure_follows_theme"]
@@ -604,7 +605,8 @@ class GraphEditor(QWidget):
         layout.addWidget(self.view, 1)
         self.setFocusProxy(self.view)
         self.view.hovered.connect(self.readout.setText)
-        self._connections = [ctx.selection.connect(self.view.update), ctx.range_changed.connect(self.view.update)]
+        for signal in (ctx.selection, ctx.range_changed, ctx.preview_changed):
+            signal.connect(self.view.update)
 
     def set_mode(self, mode: str) -> None:
         self.view.mode = mode

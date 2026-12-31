@@ -18,12 +18,13 @@ class Context(QObject):
     message = Signal(str, str)  # text, level: "info" | "error"
     open_item = Signal(str)  # show this item in a tab
     selection = Signal()  # the active document, panel, trace or column changed
+    preview_changed = Signal()  # the dashed curve of the fit panel
     range_changed = Signal()  # the x range chosen for fits and analysis
 
-    def __init__(self, settings: Settings | None = None):
+    def __init__(self, settings: Settings | None = None, session: Session | None = None):
         super().__init__()
         self.settings = settings or Settings()
-        self.session = Session(tr)
+        self.session = session or Session(tr)
         self.item_id = ""  # document in the active tab
         self.panel = 0  # selected panel and trace of the active graph
         self.trace = 0
@@ -33,6 +34,10 @@ class Context(QObject):
         self._timer = QTimer(self, singleShot=True, interval=0)
         self._timer.timeout.connect(self.changed)
         self.session.project.subscribe(self._timer.start)
+
+    def close(self) -> None:
+        self.session.project.unsubscribe(self._timer.start)
+        self._timer.stop()
 
     @property
     def project(self):
