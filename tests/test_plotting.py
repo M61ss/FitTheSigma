@@ -24,6 +24,7 @@ from plotessa.plotting.export import export, render
 from plotessa.plotting.figure import Figure
 from plotessa.plotting.source import Source
 from plotessa.plotting.ticks import Scale, automatic_limits, make_scale, ticks
+from plotessa.session import Session
 
 
 @pytest.fixture
@@ -198,3 +199,24 @@ class TestExport:
             export(Graph("G"), Source(project), tmp_path / "missing" / "a.pdf")
         with pytest.raises(PlotessaError):
             render(Graph("G"), Source(project), 100_000)
+
+
+def test_plain_text_keeps_powers_readable():
+    assert markup.plain("A e^{-x/\\tau}") == "A e^(-x/τ)"
+    assert markup.plain("m/s^{-2} T^2 x_0 e^x") == "m/s⁻² T² x0 e^x"
+
+
+def test_automatic_label_for_several_curves():
+    sp = Session()
+    sp.new_table("T", {"t (s)": [1, 2], "V 300 K (V)": [1, 2], "V 350 K (V)": [2, 3], "I (A)": [1, 1], "U (V)": [1, 1]})
+    names = [c.id for c in sp.project.tables[0].columns]
+    from plotessa.core.model import Trace
+
+    def label(*columns):
+        return sp.source.axis_label([Trace(table=sp.project.tables[0].id, x=names[0], y=names[i]) for i in columns], "y")
+
+    assert label(1) == "V 300 K (V)"
+    assert label(1, 2) == "V (V)"
+    assert label(1, 4) == "V 300 K, U (V)"
+    assert label(3, 4) == "I (A), U (V)"
+    assert sp.source.axis_label([Trace(table=sp.project.tables[0].id, x=names[0], y=names[1])], "x") == "t (s)"

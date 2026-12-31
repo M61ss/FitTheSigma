@@ -197,12 +197,8 @@ class Figure:
         axis = panel.axis(which)
         if axis.label:
             return axis.label if axis.label.strip() else ""
-        for trace in panel.traces:
-            if trace.visible and (which == "x" or trace.axis == which):
-                label = self.source.axis_labels(trace)[0 if which == "x" else 1]
-                if label:
-                    return label
-        return ""
+        traces = [t for t in panel.traces if t.visible and (which == "x" or t.axis == which)]
+        return self.source.axis_label(traces, "x" if which == "x" else "y")
 
     def _measure(self, g: PanelGeometry, width: float, height: float) -> _Axes:
         a = _Axes()

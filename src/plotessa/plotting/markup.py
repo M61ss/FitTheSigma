@@ -93,8 +93,20 @@ def escape(name: str) -> str:
     return re.sub(r"([_^*{}])", r"\\\1", name.replace("\\", "\\\\"))
 
 
+_RAISED = str.maketrans("0123456789+-n", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿ")
+
+
 def plain(text: str) -> str:
-    return "".join(r.text for r in parse(text))
+    """The text without formatting; powers stay readable: "T²", "e^(-x/τ)"."""
+    out = ""
+    for r in parse(text):
+        if r.level != 1:
+            out += r.text
+        elif all(ord(c) in _RAISED for c in r.text):
+            out += r.text.translate(_RAISED)
+        else:
+            out += f"^{r.text}" if len(r.text) == 1 else f"^({r.text})"
+    return out
 
 
 @dataclass

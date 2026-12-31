@@ -397,7 +397,7 @@ CATALOG: dict[str, str] = {
     "Make a table with the parameters": "Crea una tabella con i parametri",
     "Curves fitted together": "Curve nello stesso fit",
     "Curve": "Curva",
-    "Number in the name": "Numero nel nome",
+    "Number": "Numero",
     'The fit of "{name}" failed: {reason}': 'Il fit di "{name}" non è riuscito: {reason}',
     "Only some of the curves have uncertainties on {axis}, so these were ignored.":
         "Solo alcune curve hanno incertezze in {axis}, quindi sono state ignorate.",

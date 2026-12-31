@@ -319,7 +319,7 @@ class FitManyDialog(Dialog):
         for name in self.model.parameters:
             _checkable(self.shared, markup.plain(markup.escape(name)), name, False)
         self.draw, self.summary = Check(tr("Draw the curves"), True), Check(tr("Make a table with the parameters"), True)
-        self.form.addRow(tr("Function"), label(f"{tr(self.model.label)}:  y = {markup.plain(self.model.formula)}"))
+        self.form.addRow(tr("Function"), label(f"{tr(self.model.label)}:  y = {markup.plain(self.model.formula)}", wrap=False))
         self.form.addRow(tr("Table"), self.table)
         self.form.addRow("x", self.x)
         self.form.addRow("y", self.y)

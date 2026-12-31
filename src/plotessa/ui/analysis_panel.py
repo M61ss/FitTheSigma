@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QFormLayout, QHBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
 
 from plotessa.analysis.operations import OPERATIONS
 from plotessa.core.numbers import format_number
@@ -32,11 +32,8 @@ class AnalysisPanel(Page):
         s.wide(self.operation)
         self.help = label(role="muted")
         s.wide(self.help)
-        self.holder = QWidget()
-        self.options = QFormLayout(self.holder)
-        self.options.setContentsMargins(0, 4, 0, 4)
-        self.options.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        s.wide(self.holder)
+        self.form = s.form
+        self.first = s.form.rowCount()  # the options of the operation go here
         self.plot = Check(tr("Plot the result"), True)
         s.wide(self.plot)
         self.run = button(tr("Calculate"), self.calculate, "analysis", primary=True)
@@ -71,8 +68,8 @@ class AnalysisPanel(Page):
         self.help.setText(tr(op.help))
         self.help.setVisible(bool(op.help))
         self.picker.set_second(op.needs_second)
-        while self.options.rowCount():
-            self.options.removeRow(0)
+        for w in self.fields.values():
+            self.form.removeRow(w)
         self.fields = {}
         for p in op.params:
             if p.kind == "choice":
@@ -86,11 +83,11 @@ class AnalysisPanel(Page):
             if p.help:
                 w.setToolTip(tr(p.help))
             self.fields[p.name] = w
+            row = self.first + len(self.fields) - 1
             if p.kind == "bool":
-                self.options.addRow(w)
+                self.form.insertRow(row, w)
             else:
-                self.options.addRow(tr(p.label), w)
-        self.holder.setVisible(bool(op.params))
+                self.form.insertRow(row, tr(p.label), w)
         self.plot.setVisible(op.group != "Statistics")
         self.result.hide()
 

@@ -103,6 +103,7 @@ QPushButton[primary="true"]:disabled {{ background: {t.line}; color: {t.muted}; 
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {{
   background: {t.field}; border: 1px solid {t.line}; border-radius: 4px; padding: 3px 6px;
   selection-background-color: {t.soft}; selection-color: {t.ink}; }}
+QLineEdit, QComboBox {{ min-height: 18px; }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border-color: {t.accent}; }}
 QLineEdit[invalid="true"] {{ border-color: {t.error}; }}
 QLineEdit:disabled, QComboBox:disabled {{ color: {t.muted}; background: {t.panel}; }}

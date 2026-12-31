@@ -236,7 +236,7 @@ def test_fit_many_with_summary_and_graph():
     p = sp.project.graphs[0].panels[0]
     assert [t.color for t in p.traces[3:]] == [t.color for t in p.traces[:3]]
     summary = sp.project.tables[1]
-    assert list(summary.column("Number in the name").values) == [300, 350, 400]
+    assert list(summary.column("Number").values) == [300, 350, 400]
     assert summary.sigma(summary.column("A")) == pytest.approx([f.errors["A"] for f in fits])
     ids = [c.id for c in summary.columns]
     sp.fit_many("T", "t", names, "A*exp(-x/tau)", summary=True)

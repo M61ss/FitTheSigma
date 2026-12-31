@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os.path
 from dataclasses import dataclass
 
 import numpy as np
@@ -141,24 +142,49 @@ class Source:
             return ""
         return escape(fit.name)
 
-    def axis_labels(self, trace: Trace) -> tuple[str, str]:
-        """Default labels of the x and y axes for a trace."""
+    def axis_name(self, trace: Trace, which: str) -> tuple[str, str]:
+        """What a trace puts on the "x" or "y" axis: name and unit."""
         def of(column):
-            if column is None:
-                return ""
-            return escape(column.name) + (f" ({column.unit})" if column.unit else "")
+            return (escape(column.name), column.unit) if column else ("", "")
 
         if trace.kind == "image":
             m = self.matrix(trace)
-            return (m.x_label, m.y_label) if m else ("", "")
+            return (m.x_label if which == "x" else m.y_label, "") if m else ("", "")
         if trace.kind == "function":
-            return "x", "y"
+            return which, ""
         owner = trace if trace.kind == "xy" else self.fit(trace)
         table = self.project.get(owner.table) if owner else None
         if table is None:
             return "", ""
-        x, y = table.find(owner.x), table.find(owner.y)
-        x_label = of(x) if x else self.translate("Row")
-        if trace.kind == "residuals":
-            return x_label, self.translate("Residuals") + (f" ({y.unit})" if y and y.unit else "")
-        return x_label, of(y)
+        if which == "x":
+            x = table.find(owner.x)
+            return of(x) if x else (self.translate("Row"), "")
+        name, unit = of(table.find(owner.y))
+        return (self.translate("Residuals"), unit) if trace.kind == "residuals" else (name, unit)
+
+    def axis_label(self, traces: list[Trace], which: str) -> str:
+        """Automatic label of an axis shared by some traces.
+
+        One quantity gives "V (mV)". Several with the same unit give their common words
+        ("V 300 K", "V 350 K": "V") or, if they have none, up to three names.
+        """
+        found = list(dict.fromkeys(n for n in (self.axis_name(t, which) for t in traces) if n[0]))
+        if which == "x" or any(t.kind != "function" for t in traces):
+            data = list(dict.fromkeys(n for n in (self.axis_name(t, which) for t in traces if t.kind != "function") if n[0]))
+            found = data or found
+        if not found:
+            return ""
+        if which == "x":
+            found = found[:1]
+        units = {unit for _, unit in found}
+        tail = f" ({unit})" if len(units) == 1 and (unit := next(iter(units))) else ""
+        names = [name for name, _ in found]
+        if len(names) > 1:
+            words = os.path.commonprefix([name.split() for name in names])
+            if words:
+                return " ".join(words) + tail
+            if len(units) > 1:
+                names = [n + (f" ({u})" if u else "") for n, u in found]
+            if len(names) > 3:
+                return tail.strip(" ()")
+        return ", ".join(names) + tail

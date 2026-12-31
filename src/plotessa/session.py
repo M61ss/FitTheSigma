@@ -870,7 +870,7 @@ class Session:
         found = [re.findall(r"[-+]?\d+(?:[.,]\d+)?", n) for n in names]
         numbers = [float(f[-1].replace(",", ".")) for f in found if f]
         if len(set(numbers)) == len(names) > 1:  # "V 300 K", "V 350 K": the condition of each curve
-            add(self.translate("Number in the name"), numbers)
+            add(self.translate("Number"), numbers)
         for i, p in enumerate(fits[0].parameters):
             column = add(p.name, [f.parameters[i].value for f in fits], p.unit)
             if not p.fixed:
@@ -884,7 +884,7 @@ class Session:
         curve = next((t for t in p.traces if t.kind == "fit" and t.fit == fit.id), None)
         if curve is None:
             color = data.color if data and same_color else self._next_color(p)
-            curve = Trace(kind="fit", fit=fit.id, color=color, line="solid", marker="none", line_width=1.4,
+            curve = Trace(kind="fit", fit=fit.id, color=color, in_legend=not (data and same_color), line="solid", marker="none", line_width=1.4,
                           axis=data.axis if data else "left")
             p.traces.append(curve)
         curve.band = band
