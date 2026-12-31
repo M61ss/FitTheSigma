@@ -360,6 +360,7 @@ class MainWindow(QMainWindow):
 
         m = bar.addMenu(tr("&Analysis"))
         a(m, "Fit a function", lambda: self.show_tool(self.fit_panel), "Ctrl+F", "fit")
+        a(m, "Fit several curves…", self.fit_panel.fit_many, "Ctrl+Shift+F", "fit")
         a(m, "Uncertainty calculator", self.uncertainty, "Ctrl+U", "calculator")
         m.addSeparator()
         groups: dict[str, QMenu] = {}

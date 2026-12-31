@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from plotessa import APP_NAME, __version__
+from plotessa.analysis import models
 from plotessa.core.errors import PlotessaError
 from plotessa.core.expressions import CONSTANTS, FUNCTIONS, free_parameters, parse, propagate, quote
 from plotessa.core.model import Column, Graph, Matrix, Table, Uncertainty
@@ -221,6 +222,23 @@ class FormulaDialog(Dialog):
             super().accept()
 
 
+def numeric_columns(ctx: Context, table: str | None) -> list[Column]:
+    return [c for c in ctx.project.by_name("tables", table).columns if not c.is_text] if table else []
+
+
+def _checkable(box: QListWidget, text: str, value: str, on: bool) -> None:
+    item = QListWidgetItem(text)
+    item.setData(Qt.ItemDataRole.UserRole, value)
+    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+    item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+    box.addItem(item)
+
+
+def _checked(box: QListWidget) -> list[str]:
+    items = [box.item(i) for i in range(box.count())]
+    return [i.data(Qt.ItemDataRole.UserRole) for i in items if i.checkState() == Qt.CheckState.Checked]
+
+
 class PlotDialog(Dialog):
     """Choose table, x, one or more y, and the look."""
 
@@ -247,34 +265,25 @@ class PlotDialog(Dialog):
             self.form.addRow(tr("Vertical axis"), self.axis)
         self._fill()
 
-    def _columns(self) -> list[Column]:
-        name = self.table.currentData()
-        return [c for c in self.ctx.project.by_name("tables", name).columns if not c.is_text] if name else []
-
     def _fill(self) -> None:
-        columns = self._columns()
+        columns = numeric_columns(self.ctx, self.table.currentData())
         self.x.set_options([(None, tr("Row number")), *((c.name, c.label) for c in columns)], keep=False)
         if len(columns) > 1:
             self.x.set_value(columns[0].name)
         self._fill_y()
 
     def _fill_y(self) -> None:
-        columns = self._columns()
+        columns = numeric_columns(self.ctx, self.table.currentData())
         sources = {c.uncertainty.column for c in columns}
         first = next((c.name for c in columns if c.name != self.x.currentData() and c.id not in sources), None)
         self.y.clear()
         for c in columns:
             if c.name != self.x.currentData():
-                item = QListWidgetItem(c.label)
-                item.setData(Qt.ItemDataRole.UserRole, c.name)
-                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                item.setCheckState(Qt.CheckState.Checked if c.name == first else Qt.CheckState.Unchecked)
-                self.y.addItem(item)
+                _checkable(self.y, c.label, c.name, c.name == first)
         self._check()
 
     def chosen(self) -> list[str]:
-        items = [self.y.item(i) for i in range(self.y.count())]
-        return [i.data(Qt.ItemDataRole.UserRole) for i in items if i.checkState() == Qt.CheckState.Checked]
+        return _checked(self.y)
 
     def _check(self) -> None:
         self.ok.setEnabled(bool(self.chosen()))
@@ -286,6 +295,83 @@ class PlotDialog(Dialog):
         if name:
             self.ctx.open_item.emit(self.ctx.project.by_name("graphs", name).id)
             super().accept()
+
+
+class FitManyDialog(Dialog):
+    """Fit the function chosen in the Fit panel to several columns, if wanted with shared parameters."""
+
+    def __init__(self, ctx: Context, panel, parent=None):
+        super().__init__(parent, tr("Fit several curves"), tr("Fit"), 460)
+        self.ctx, self.panel = ctx, panel
+        self.model = models.build(panel.spec())
+        tables = [t for t in ctx.project.tables if len(t.columns) > 1]
+        self.table = Choice((t.name, t.name) for t in tables)
+        names = panel.picker.names()
+        self.table.set_value(names[0] if names else None)
+        self.table.chosen.connect(self._fill)
+        self.x = Choice()
+        self.x.chosen.connect(self._fill_y)
+        self.y, self.shared = QListWidget(), QListWidget()
+        for w, name, height in ((self.y, "y", 170), (self.shared, tr("Same for all the curves"), 110)):
+            w.setMaximumHeight(height)
+            w.setAccessibleName(name)
+        self.y.itemChanged.connect(self._check)
+        for name in self.model.parameters:
+            _checkable(self.shared, markup.plain(markup.escape(name)), name, False)
+        self.draw, self.summary = Check(tr("Draw the curves"), True), Check(tr("Make a table with the parameters"), True)
+        self.form.addRow(tr("Function"), label(f"{tr(self.model.label)}:  y = {markup.plain(self.model.formula)}"))
+        self.form.addRow(tr("Table"), self.table)
+        self.form.addRow("x", self.x)
+        self.form.addRow("y", self.y)
+        self.form.addRow(tr("Same for all the curves"), self.shared)
+        self.form.addRow(label(tr("The other parameters have a value for each curve. The function, the range of x and the "
+                                  "starting values are those of the Fit panel."), "muted"))
+        self.form.addRow(self.draw)
+        self.form.addRow(self.summary)
+        self._fill()
+
+    def _fill(self) -> None:
+        self.columns = numeric_columns(self.ctx, self.table.currentData())
+        self.x.set_options([(None, tr("Row number")), *((c.name, c.label) for c in self.columns)], keep=False)
+        names = self.panel.picker.names()
+        if self.columns:
+            self.x.set_value(names[1] if names and names[0] == self.table.currentData() else self.columns[0].name)
+        self._fill_y()
+
+    def _fill_y(self) -> None:
+        sources = {c.uncertainty.column for c in self.columns}
+        self.y.clear()
+        for c in self.columns:
+            if c.name != self.x.currentData():
+                _checkable(self.y, c.label, c.name, c.id not in sources)
+        self._check()
+
+    def _check(self) -> None:
+        self.ok.setEnabled(bool(_checked(self.y)))
+
+    def accept(self):
+        graph = self.ctx.do(self._run, _checked(self.y), _checked(self.shared))
+        if graph is not None:
+            for section, name in (("tables", f"{tr('Parameters')}, {self.table.currentData()}"), ("graphs", graph)):
+                if item := next((i for i in getattr(self.ctx.project, section) if i.name == name), None):
+                    self.ctx.open_item.emit(item.id)
+            super().accept()
+
+    def _run(self, y: list[str], shared: list[str]) -> str:
+        session, table, x = self.ctx.session, self.table.currentData(), self.x.currentData()
+        model, settings = self.panel.fit_settings()
+        with session.group("Fit several curves"):
+            if self.draw.isChecked():
+                settings["graph"] = self._graph(table, y) or session.plot(table, x, y)
+            session.fit_many(table, x, y, model, **({"shared": shared} if shared else {}), **settings,
+                             summary=self.summary.isChecked())
+        return settings.get("graph", "")
+
+    def _graph(self, table: str, y: list[str]) -> str | None:
+        """A graph that already shows all these columns."""
+        ids = {self.ctx.project.by_name("tables", table).column(n).id for n in y}
+        return next((g.name for g in reversed(self.ctx.project.graphs)
+                     if g.panels and ids <= {t.y for t in g.panels[0].traces if t.kind == "xy"}), None)
 
 
 class ImportTextDialog(Dialog):

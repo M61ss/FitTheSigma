@@ -529,6 +529,23 @@ def test_plot_dialog(window):
     assert len(window.ctx.project.graphs[0].panels[0].traces) == 2
 
 
+def test_fit_many_dialog(window):
+    table_editor(window, x=[1, 2, 3, 4], a=[2, 4, 6, 8.1], b=[3, 5, 7, 9.1], c=[1, 1, 1, 1])
+    window.fit_panel.model.set_value("line")
+    window.fit_panel._model_changed()
+    d = dialogs.FitManyDialog(window.ctx, window.fit_panel, window)
+    assert dialogs._checked(d.y) == ["a", "b", "c"]
+    d.y.item(2).setCheckState(Qt.CheckState.Unchecked)
+    d.shared.item(0).setCheckState(Qt.CheckState.Checked)
+    d.accept()
+    settle(window)
+    project = window.ctx.project
+    assert len(project.fits) == 2 and project.fits[0].parameters[0].value == project.fits[1].parameters[0].value
+    assert len(project.tables) == 2 and len(project.graphs) == 1
+    window.undo()
+    assert len(project.fits) == 0 and len(project.graphs) == 0
+
+
 def test_import_text_dialog(window, tmp_path):
     path = tmp_path / "odd.txt"
     path.write_text("Run 12\na b\n1 2\n3 4\n")

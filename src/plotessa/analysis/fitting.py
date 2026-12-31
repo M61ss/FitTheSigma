@@ -191,6 +191,64 @@ def fit(model: Model, x, y, sigma_y=None, sigma_x=None, start=None, fixed=None, 
     return FitResult(p, stderr, covariance, out, warnings)
 
 
+def fit_together(model: Model, data: list[tuple], shared: list[str], starts: list[list[float]], fixed, bounds) -> list[FitResult]:
+    """Fit several curves at once, with the ``shared`` parameters equal in all of them.
+
+    ``data`` holds (x, y, sigma_y, sigma_x) for each curve. Everything is done by one ordinary
+    fit over the joined points, whose parameters are the shared ones and a set of the others for
+    each curve. Each result has the values of its curve and the statistics of the whole.
+    """
+    warnings: list[str] = []
+    clean = []
+    use = []
+    for k, title in ((2, "y"), (3, "x")):
+        present = [d[k] is not None for d in data]
+        use.append(all(present))
+        if any(present) and not all(present):
+            warnings.append(f"Only some of the curves have uncertainties on {title}, so these were ignored.")
+    for x, y, sy, sx in data:
+        columns = [np.asarray(x, float), np.asarray(y, float), np.asarray(sy, float) if use[0] else None,
+                   np.asarray(sx, float) if use[1] else None]
+        ok = np.isfinite(columns[0]) & np.isfinite(columns[1])
+        if use[0] or use[1]:
+            variance = sum((s**2 for s in columns[2:] if s is not None), np.zeros(len(ok)))
+            ok &= np.isfinite(variance) & (variance > 0)
+        if not ok.any():
+            raise FitError("There are no points to fit in this range")
+        clean.append([None if c is None else c[ok] for c in columns])
+    ends = np.cumsum([len(c[0]) for c in clean])
+    pieces = [slice(int(e) - len(c[0]), int(e)) for e, c in zip(ends, clean)]
+
+    names: list[str] = []
+    places = np.zeros((len(clean), len(model.parameters)), int)  # where each curve finds its parameters
+    for j, name in enumerate(model.parameters):
+        if name in shared:
+            places[:, j] = len(names)
+            names.append(name)
+        else:
+            places[:, j] = np.arange(len(clean)) + len(names)
+            names += [f"{name} ({i + 1})" for i in range(len(clean))]
+    p0, held, limits, positive = np.zeros(len(names)), np.zeros(len(names), bool), [(None, None)] * len(names), []
+    for j, name in enumerate(model.parameters):
+        for place in set(places[:, j]):
+            of = [i for i in range(len(clean)) if places[i, j] == place]
+            p0[place] = float(np.median([starts[i][j] for i in of]))
+            held[place], limits[place] = fixed[j], bounds[j]
+            if name in model.positive:
+                positive.append(names[place])
+
+    def joined(x, *p):
+        p = np.asarray(p, float)
+        return np.concatenate([model(x[piece], *p[places[i]]) for i, piece in enumerate(pieces)])
+
+    everything = Model("together", "", "", names, joined, lambda x, y: list(p0), positive=tuple(positive))
+    whole = [None if clean[0][k] is None else np.concatenate([c[k] for c in clean]) for k in range(4)]
+    result = fit(everything, *whole, start=p0, fixed=held, bounds=limits)
+    stats_ = result.stats | {"curves": len(clean), "shared": list(shared)}
+    return [FitResult(result.values[at], result.stderr[at], result.covariance[np.ix_(at, at)], dict(stats_),
+                      warnings + result.warnings) for at in places]
+
+
 def band(model: Model, x, p, covariance, dof: int, weighted: bool, level: float = 0.6827,
          residual_sd: float | None = None) -> np.ndarray:
     """Half width of the confidence band; with ``residual_sd``, of the prediction band."""

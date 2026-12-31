@@ -112,6 +112,7 @@ class FitPanel(Page):
         self.run = button(tr("Fit"), self.fit, "fit", primary=True)
         self.run.setMinimumHeight(34)
         s.wide(self.run)
+        s.wide(button(tr("Fit several curves…"), self.fit_many, tip=tr("The same function on several columns, also with parameters in common")))
 
         self.result = s = self.section("Result")
         self.outcome = label()
@@ -266,12 +267,9 @@ class FitPanel(Page):
         x = self.picker.x.currentData() or ""
         return next((f for f in reversed(self.ctx.project.fits) if (f.table, f.x, f.y) == (table, x, y)), None)
 
-    def fit(self) -> None:
-        names, spec = self.picker.names(), self.spec()
-        if names is None:
-            self.ctx.message.emit(tr("Choose the data to fit first"), "error")
-            return
-        table, x, y = names
+    def fit_settings(self) -> tuple[str, dict]:
+        """The function and the arguments of ``Session.fit`` set in this panel, except data and graph."""
+        spec = self.spec()
         key = spec.pop("key")
         model = spec.pop("expression") if key == "custom" else key
         settings: dict = dict(spec)
@@ -286,6 +284,25 @@ class FitPanel(Page):
             settings["use_sigma_y"] = False
         if not self.sigma_x.isChecked():
             settings["use_sigma_x"] = False
+        if self.band.currentData() != "none":
+            settings["band"] = self.band.currentData()
+        return model, settings
+
+    def fit_many(self) -> None:
+        from plotessa.ui.dialogs import FitManyDialog
+
+        if self._built() is None or not any(len(t.columns) > 1 for t in self.ctx.project.tables):
+            self.ctx.message.emit(tr("Choose the data to fit first"), "error")
+            return
+        FitManyDialog(self.ctx, self, self.window()).exec()
+
+    def fit(self) -> None:
+        names = self.picker.names()
+        if names is None:
+            self.ctx.message.emit(tr("Choose the data to fit first"), "error")
+            return
+        table, x, y = names
+        model, settings = self.fit_settings()
         previous = self.current_fit()
         label_ = tr(models.build(self.spec()).label)
         if previous is not None and not self.new_fit.isChecked():
@@ -313,8 +330,6 @@ class FitPanel(Page):
             settings["graph"] = new_graph
         else:
             settings["graph"], settings["panel"] = graph.name, self.ctx.panel
-        if self.band.currentData() != "none":
-            settings["band"] = self.band.currentData()
         if self.residuals.isChecked():
             settings["residuals"] = True
         result = self.session.fit(table, x, y, model, **settings)

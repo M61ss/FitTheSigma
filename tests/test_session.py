@@ -218,3 +218,35 @@ def test_history_with_arrays_and_gaps_can_be_run_again():
     exec("\n".join(sp.history), {"sp": again, "np": np})
     a, b = sp.project.tables[0], again.project.tables[0]
     assert all(np.array_equal(p.values, q.values, equal_nan=True) for p, q in zip(a.columns, b.columns, strict=True))
+
+
+def cooling() -> Session:
+    sp = Session()
+    t = np.linspace(0, 5, 30)
+    sp.new_table("T", {"t (s)": t} | {f"V {k} K (V)": k / 100 * np.exp(-t / 2) + 0.001 * np.sin(40 * t) for k in (300, 350, 400)})
+    return sp
+
+
+def test_fit_many_with_summary_and_graph():
+    sp = cooling()
+    names = [c for c in sp.table("T").columns if c != "t"]
+    graph = sp.plot("T", "t", names)
+    fits = sp.fit_many("T", "t", names, "A*exp(-t/tau)".replace("t/", "x/"), shared=["tau"], graph=graph, summary=True)
+    assert [round(f["A"], 2) for f in fits] == [3.0, 3.5, 4.0] and len({f["tau"] for f in fits}) == 1
+    p = sp.project.graphs[0].panels[0]
+    assert [t.color for t in p.traces[3:]] == [t.color for t in p.traces[:3]]
+    summary = sp.project.tables[1]
+    assert list(summary.column("Number in the name").values) == [300, 350, 400]
+    assert summary.sigma(summary.column("A")) == pytest.approx([f.errors["A"] for f in fits])
+    ids = [c.id for c in summary.columns]
+    sp.fit_many("T", "t", names, "A*exp(-x/tau)", summary=True)
+    assert len(sp.project.fits) == 3 and len(sp.project.tables) == 2, "repeating updates"
+    assert [c.id for c in sp.project.tables[1].columns] == ids
+
+
+def test_fit_many_names_the_curve_that_failed():
+    sp = Session()
+    sp.new_table("T", {"x": [1, 2, 3], "a": [1, 2, 3], "b": [np.nan] * 3})
+    with pytest.raises(PlotessaError, match='The fit of "b" failed'):
+        sp.fit_many("T", "x", ["a", "b"])
+    assert sp.project.fits == []

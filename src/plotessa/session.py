@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import re
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import fields
@@ -754,49 +755,136 @@ class Session:
         graph    draw the curve there; with residuals=True add a panel of residuals
         """
         t = self._table(table)
-        x_column, y_column = t.column(x) if x else None, t.column(y)
+        m = self._model(model, options, start, hold, limits)
+        data = self._fit_input(t, x, y, x_min, x_max, use_sigma_y, use_sigma_x)
+        initial, fixed, bounds = self._fit_settings(m, data, start, hold, limits)
+        result = fitting.fit(m, *data, initial, fixed, bounds)
+        settings = {"x_min": x_min, "x_max": x_max, "use_sigma_y": use_sigma_y, "use_sigma_x": use_sigma_x}
+        fit = self._store_fit(name or self.translate(m.label), name is not None, m, t, x, y, result, fixed, bounds, settings)
+        if graph is not None:
+            self._draw_fit(self._graph(graph), panel, fit, band, residuals)
+        return FitView(fit)
+
+    @command("Fit several curves")
+    def fit_many(self, table: str, x: str | None, y: Sequence[str], model: str = "line", shared: Sequence[str] = (),
+                 start: dict | None = None, hold: dict | None = None, limits: dict | None = None,
+                 x_min: float | None = None, x_max: float | None = None, use_sigma_y: bool = True, use_sigma_x: bool = True,
+                 graph: str | None = None, panel: int = 0, band: str = "none", summary: bool = False,
+                 **options) -> list[FitView]:
+        """Fit the same function to several columns.
+
+        shared   parameters with one value for all the curves, found by fitting them together,
+                 e.g. ["tau"]. Without it each curve is fitted on its own
+        summary  also make a table with the parameters of every curve, one row each
+
+        The other arguments are those of ``fit``. Repeating it updates the same fits.
+        """
+        t = self._table(table)
+        if not y:
+            raise PlotessaError("Choose at least one column to plot")
+        m = self._model(model, options, start, hold, limits, shared)
+        settings = {"x_min": x_min, "x_max": x_max, "use_sigma_y": use_sigma_y, "use_sigma_x": use_sigma_x}
+        data, results, fits = [], [], []
+        for name in y:
+            try:
+                points = self._fit_input(t, x, name, **settings)
+                data.append((points, *self._fit_settings(m, points, start, hold, limits)))
+                if not shared:
+                    results.append(fitting.fit(m, *points, *data[-1][1:]))
+            except PlotessaError as exc:
+                raise PlotessaError(f'The fit of "{name}" failed: {exc}') from exc
+        if shared:
+            results = fitting.fit_together(m, [d[0] for d in data], list(shared), [d[1] for d in data], *data[0][2:])
+        for name, (_, _, fixed, bounds), result in zip(y, data, results):
+            fits.append(self._store_fit(f"{self.translate(m.label)}, {t.column(name).name}", True, m, t, x, name, result, fixed,
+                                        bounds, settings))
+            if graph is not None:
+                self._draw_fit(self._graph(graph), panel, fits[-1], band, False, same_color=True)
+        if summary:
+            self._fit_summary(t, y, fits)
+        return [FitView(f) for f in fits]
+
+    @staticmethod
+    def _model(model: str, options: dict, start, hold, limits, shared=()) -> models.Model:
         known = {m.key for m in models.CATALOGUE} | {"poly", "multi_peak"}
-        spec = {"key": model, **options} if model in known else {"key": "custom", "expression": model, **options}
-        m = models.build(spec)
-        for group in (start, hold, limits):
+        m = models.build({"key": model, **options} if model in known else {"key": "custom", "expression": model, **options})
+        for group in (start, hold, limits, shared):
             for key in group or {}:
                 if key not in m.parameters:
                     raise PlotessaError(f'"{m.label}" has no parameter "{key}"')
-        xs, ys, sy, sx = self.fit_data(t, x_column, y_column, x_min, x_max)
+        return m
+
+    def _fit_input(self, t: Table, x: str | None, y: str, x_min, x_max, use_sigma_y: bool, use_sigma_x: bool):
+        xs, ys, sy, sx = self.fit_data(t, t.column(x) if x else None, t.column(y), x_min, x_max)
         if len(xs) == 0:
             raise fitting.FitError("There are no points to fit in this range")
-        guess = [float(v) for v in m.guess(xs, ys)]
-        given = {**(start or {}), **(hold or {})}
-        initial = [given.get(n, abs(g) if n in m.positive else g) for n, g in zip(m.parameters, guess)]
-        fixed = [n in (hold or {}) for n in m.parameters]
-        bounds = [(limits or {}).get(n, (None, None)) for n in m.parameters]
-        result = fitting.fit(m, xs, ys, sy if use_sigma_y else None, sx if use_sigma_x else None, initial, fixed, bounds)
+        return xs, ys, sy if use_sigma_y else None, sx if use_sigma_x else None
 
-        fit = next((f for f in self.project.fits if f.name == name), None) if name else None
+    @staticmethod
+    def _fit_settings(m: models.Model, data, start, hold, limits) -> tuple[list, list, list]:
+        """Starting values, fixed parameters and limits, in the order of the parameters."""
+        guess = [float(v) for v in m.guess(*data[:2])]
+        given = {**(start or {}), **(hold or {})}
+        return ([given.get(n, abs(g) if n in m.positive else g) for n, g in zip(m.parameters, guess)],
+                [n in (hold or {}) for n in m.parameters], [(limits or {}).get(n, (None, None)) for n in m.parameters])
+
+    def _store_fit(self, name: str, replace: bool, m: models.Model, t: Table, x: str | None, y: str, result, fixed, bounds,
+                   settings: dict) -> Fit:
+        x_column, y_column = t.column(x) if x else None, t.column(y)
+        fit = next((f for f in self.project.fits if f.name == name), None) if replace else None
         if fit is None:
-            fit = Fit(self.project.unique_name(name or self.translate(m.label)))
+            fit = Fit(self.project.unique_name(name))
             self.project.fits.append(fit)
-        fit.model, fit.table = dict(spec), t.id
+        fit.model, fit.table = dict(m.spec), t.id
         fit.x, fit.y = x_column.id if x_column else "", y_column.id
-        fit.x_min, fit.x_max, fit.use_sigma_y, fit.use_sigma_x = x_min, x_max, use_sigma_y, use_sigma_x
+        for key, value in settings.items():
+            setattr(fit, key, value)
         units = (x_column.unit if x_column else "", y_column.unit)
         fit.parameters = [
             FitParameter(n, float(v), None if f else float(e), f, *b, models.parameter_unit(m, n, *units))
             for n, v, e, f, b in zip(m.parameters, result.values, result.stderr, fixed, bounds)]
         fit.covariance = result.covariance.tolist()
         fit.stats, fit.warnings = result.stats, result.warnings
-        fit.data_range = [float(xs.min()), float(xs.max())]
-        fit.fingerprint = fitting.fingerprint(xs, ys, sy, sx)
-        if graph is not None:
-            self._draw_fit(self._graph(graph), panel, fit, band, residuals)
-        return FitView(fit)
+        points = self.fit_data(t, x_column, y_column, fit.x_min, fit.x_max)
+        fit.data_range = [float(points[0].min()), float(points[0].max())]
+        fit.fingerprint = fitting.fingerprint(*points)
+        return fit
 
-    def _draw_fit(self, g: Graph, panel: int, fit: Fit, band: str, residuals: bool) -> None:
+    def _fit_summary(self, t: Table, names: Sequence[str], fits: list[Fit]) -> None:
+        """One row for each curve: its name, the number in the name if there is one, and the parameters."""
+        title = f"{self.translate('Parameters')}, {t.name}"
+        table = next((k for k in self.project.tables if k.name == title), None)
+        if table is None:
+            table = Table(self.project.unique_name(title))
+            self.project.tables.append(table)
+        old = {c.name: c for c in table.columns}
+        table.columns = []
+
+        def add(name: str, values, unit: str = "") -> Column:
+            column = old.get(name) or Column(name)  # the same column, so graphs of the summary stay
+            column.values, column.unit = self._values(values), unit
+            table.columns.append(column)
+            return column
+
+        add(self.translate("Curve"), [t.column(n).name for n in names])
+        found = [re.findall(r"[-+]?\d+(?:[.,]\d+)?", n) for n in names]
+        numbers = [float(f[-1].replace(",", ".")) for f in found if f]
+        if len(set(numbers)) == len(names) > 1:  # "V 300 K", "V 350 K": the condition of each curve
+            add(self.translate("Number in the name"), numbers)
+        for i, p in enumerate(fits[0].parameters):
+            column = add(p.name, [f.parameters[i].value for f in fits], p.unit)
+            if not p.fixed:
+                sigma = add(f"σ {p.name}", [f.parameters[i].stderr for f in fits], p.unit)
+                column.uncertainty = Uncertainty("column", column=sigma.id)
+
+    def _draw_fit(self, g: Graph, panel: int, fit: Fit, band: str, residuals: bool,
+                  same_color: bool = False) -> None:
         p = self._panel(g, panel)
         data = next((t for t in p.traces if t.kind == "xy" and t.y == fit.y), None)
         curve = next((t for t in p.traces if t.kind == "fit" and t.fit == fit.id), None)
         if curve is None:
-            curve = Trace(kind="fit", fit=fit.id, color=self._next_color(p), line="solid", marker="none", line_width=1.4,
+            color = data.color if data and same_color else self._next_color(p)
+            curve = Trace(kind="fit", fit=fit.id, color=color, line="solid", marker="none", line_width=1.4,
                           axis=data.axis if data else "left")
             p.traces.append(curve)
         curve.band = band

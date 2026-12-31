@@ -34,6 +34,8 @@ def value_text(parameter, markup: bool = False) -> str:
 def numbers(fit: Fit) -> list[tuple[str, str]]:
     s = fit.stats
     rows = [("Points", str(s.get("points", ""))), ("Degrees of freedom", str(s.get("dof", "")))]
+    if s.get("curves"):
+        rows.insert(0, ("Curves fitted together", str(s["curves"])))
     if s.get("chi2") is not None:
         rows.append(("χ²", format_number(s["chi2"], 4)))
         if s.get("chi2_reduced") is not None:

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Plotessa
+Comment=Analyse data, fit curves and make figures
+Comment[it]=Analizza dati, esegui fit e crea figure
+Exec=plotessa %f
+Icon=plotessa
+Categories=Science;DataVisualization;Education;
+MimeType=application/x-plotessa;
+StartupWMClass=plotessa

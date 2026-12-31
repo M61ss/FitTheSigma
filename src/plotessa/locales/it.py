@@ -384,6 +384,23 @@ CATALOG: dict[str, str] = {
     "Estimate starting values and preview them": "Stima i valori iniziali e mostra l'anteprima",
     "Every name other than x becomes a parameter": "Ogni nome diverso da x diventa un parametro",
     "Guess": "Stima",
+    "Fit several curves": "Fit di più curve",
+    "Fit several curves…": "Fit di più curve…",
+    "The same function on several columns, also with parameters in common":
+        "La stessa funzione su più colonne, anche con parametri in comune",
+    "Same for all the curves": "Uguali per tutte le curve",
+    "The other parameters have a value for each curve. The function, the range of x and the starting values are those of "
+    "the Fit panel.":
+        "Gli altri parametri hanno un valore per ogni curva. Funzione, intervallo di x e valori iniziali sono quelli del "
+        "pannello Fit.",
+    "Draw the curves": "Disegna le curve",
+    "Make a table with the parameters": "Crea una tabella con i parametri",
+    "Curves fitted together": "Curve nello stesso fit",
+    "Curve": "Curva",
+    "Number in the name": "Numero nel nome",
+    'The fit of "{name}" failed: {reason}': 'Il fit di "{name}" non è riuscito: {reason}',
+    "Only some of the curves have uncertainties on {axis}, so these were ignored.":
+        "Solo alcune curve hanno incertezze in {axis}, quindi sono state ignorate.",
     "Fixed": "Fisso",
     "fixed": "fisso",
     "Keep the previous fit": "Conserva il fit precedente",

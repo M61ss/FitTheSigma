@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from plotessa.analysis import models
+from plotessa.analysis import fitting, models
 from plotessa.analysis.fitting import FitError, band, fit
 
 
@@ -140,3 +140,53 @@ def test_coverage_of_parameter_errors():
         r = fit(model, x, y, np.full(25, 0.1))
         pulls.append((r.values - [5, 2]) / r.stderr)
     assert np.std(pulls, axis=0) == pytest.approx([1, 1], abs=0.15)
+
+
+# several curves
+
+
+def decays(seed=0, n=40):
+    rng = np.random.default_rng(seed)
+    t = np.linspace(0, 10, n)
+    return t, [a * np.exp(-t / 3.0) + rng.normal(0, 0.05, n) for a in (2.0, 5.0, 9.0)]
+
+
+def test_shared_parameter_matches_a_direct_solution():
+    from scipy.optimize import curve_fit
+
+    t, ys = decays()
+    model = models.custom("A*exp(-x/tau)")
+    s = np.full(len(t), 0.05)
+    order = [model.parameters.index(n) for n in ("A", "tau")]
+    start = [0.0, 0.0]
+    start[order[0]], start[order[1]] = 3.0, 2.0
+    got = fitting.fit_together(model, [(t, y, s, None) for y in ys], ["tau"], [start] * 3, [False] * 2, [(None, None)] * 2)
+
+    def joined(_, a, b, c, tau):
+        return np.concatenate([k * np.exp(-t / tau) for k in (a, b, c)])
+
+    best, cov = curve_fit(joined, np.zeros(3 * len(t)), np.concatenate(ys), p0=[3, 3, 3, 2], sigma=np.tile(s, 3), absolute_sigma=True)
+    for i, r in enumerate(got):
+        assert r.values[order] == pytest.approx([best[i], best[3]], rel=1e-6)
+        assert r.stderr[order] == pytest.approx(np.sqrt([cov[i, i], cov[3, 3]]), rel=1e-3)
+        assert r.stats["dof"] == 3 * len(t) - 4 and r.stats["curves"] == 3
+
+
+def test_nothing_shared_is_the_same_as_separate_fits():
+    t, ys = decays(1)
+    model, s = models.build({"key": "line"}), np.full(len(t), 0.05)
+    together = fitting.fit_together(model, [(t, y, s, None) for y in ys], [], [[0.0, 1.0]] * 3, [False] * 2, [(None, None)] * 2)
+    for y, r in zip(ys, together):
+        alone = fitting.fit(model, t, y, s)
+        assert r.values == pytest.approx(alone.values, rel=1e-6)
+        assert r.stderr == pytest.approx(alone.stderr, rel=1e-4)
+
+
+def test_curves_of_different_length_with_gaps_and_partial_uncertainties():
+    model = models.build({"key": "line"})
+    x = np.arange(6.0)
+    a = (x, np.where(x == 2, np.nan, 2 * x + 1), np.ones(6), None)
+    b = (x[:4], 2 * x[:4] - 3, None, None)
+    one, two = fitting.fit_together(model, [a, b], ["m"], [[1.0, 0.0]] * 2, [False] * 2, [(None, None)] * 2)
+    assert one.values == pytest.approx([2, 1]) and two.values == pytest.approx([2, -3])
+    assert "Only some of the curves have uncertainties on y" in one.warnings[0]
