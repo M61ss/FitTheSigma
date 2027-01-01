@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import QAbstractTableModel, QEvent, QItemSelectionModel, Qt
-from PySide6.QtGui import QColor, QFont, QKeySequence
+from PySide6.QtGui import QColor, QDrag, QFont, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -23,7 +23,7 @@ from fitthesigma.core import times
 from fitthesigma.core.model import Column, Table
 from fitthesigma.core.numbers import format_number
 from fitthesigma.i18n import tr
-from fitthesigma.ui import icons, theme
+from fitthesigma.ui import columns, icons, theme
 from fitthesigma.ui.context import Context
 from fitthesigma.ui.widgets import plain_tip, popup, tool
 
@@ -163,8 +163,11 @@ class Grid(QTableView):
         self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.verticalHeader().setDefaultSectionSize(24)
-        self.horizontalHeader().setDefaultSectionSize(98)
-        self.horizontalHeader().setHighlightSections(True)
+        header = columns.ColumnHeader(self)
+        self.setHorizontalHeader(header)
+        header.setDefaultSectionSize(98)
+        header.dragged.connect(owner.drag_columns)
+        header.pressed_again.connect(owner.select_column)
         self.horizontalHeader().setMinimumHeight(44)
 
     def keyPressEvent(self, event):
@@ -203,7 +206,7 @@ class TableEditor(QWidget):
         bar.setSpacing(2)
         bar.addWidget(tool("plus", tr("Add an empty column"), self.add_column, tr("Column")))
         bar.addWidget(tool("formula", tr("Add a column calculated from the others"), self.add_formula, tr("Formula")))
-        bar.addWidget(tool("graph", tr("Plot the selected columns"), self.plot, tr("Plot")))
+        bar.addWidget(tool("graph", tr("Plot the selected columns. Their headings can also be dragged onto a graph."), self.plot, tr("Plot")))
         bar.addStretch()
         bar.addWidget(self.summary)
         layout = QVBoxLayout(self)
@@ -299,20 +302,7 @@ class TableEditor(QWidget):
 
     def plot(self, style: str = "points") -> None:
         """First selected column against the others; the whole table if nothing useful is selected."""
-        columns = self.table.columns
-        sources = {c.uncertainty.column for c in columns}
-        numeric = [i for i, c in enumerate(columns) if not c.is_text and c.id not in sources]
-        chosen = [c for c in self.selected_columns() if not columns[c].is_text]
-        # Names go along x if they were chosen, or if a single column of numbers stands beside them.
-        words = [c for c in self.selected_columns() if columns[c].is_text] or (
-            [0] if len(numeric) == 1 and columns[0].is_text else [])
-        if words and numeric:
-            chosen = [words[0], *(chosen or numeric)]
-        elif style == "box":
-            chosen = [None, *(chosen or numeric)] if numeric else []
-        elif len(chosen) < 2:
-            chosen = numeric[:1] + [c for c in chosen if c != numeric[0]] if chosen and numeric else numeric
-        names = [None if c is None else columns[c].name for c in chosen]
+        names = columns.to_plot(self.table, self.selected_columns(), style)
         if not names:
             self.ctx.message.emit(tr("There are no numbers to plot yet"), "error")
             return
@@ -320,6 +310,31 @@ class TableEditor(QWidget):
         name = self.ctx.do(self.ctx.session.plot, self.table.name, x, y, style)
         if name:
             self.ctx.open_item.emit(self.ctx.project.by_name("graphs", name).id)
+
+    def carried(self):
+        """The selected columns, ready to be dropped on a graph."""
+        chosen = [self.table.columns[i] for i in self.selected_columns()]
+        return columns.pack(self.table, chosen) if chosen else None
+
+    def drag_columns(self) -> None:
+        mime = self.carried()
+        if mime is None:
+            return
+        names = ", ".join(self.table.columns[i].name for i in self.selected_columns())
+        names = self.fontMetrics().elidedText(names, Qt.TextElideMode.ElideRight, 260)
+        ratio, width, height = self.devicePixelRatioF(), self.fontMetrics().horizontalAdvance(names) + 18, self.fontMetrics().height() + 10
+        picture = QPixmap(int(width * ratio), int(height * ratio))
+        picture.setDevicePixelRatio(ratio)
+        picture.fill(QColor(theme.current.accent))
+        painter = QPainter(picture)
+        painter.setFont(self.font())
+        painter.setPen(QColor(theme.current.accent_ink))
+        painter.drawText(0, 0, width, height, Qt.AlignmentFlag.AlignCenter, names)
+        painter.end()
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        drag.setPixmap(picture)
+        drag.exec(Qt.DropAction.CopyAction)
 
     def copy(self) -> None:
         box = self._box()

@@ -66,6 +66,8 @@ class Data:
     sigma: np.ndarray | None = None
     second: np.ndarray | None = None
     second_name: str = ""
+    groups: np.ndarray | None = None  # for each y, the position of its group in group_names
+    group_names: tuple[str, ...] = ()
 
 
 def checked(label: str, params: tuple[Param, ...], values: dict) -> dict:
@@ -98,12 +100,15 @@ class Operation:
     function: Callable[..., Output]
     params: tuple[Param, ...] = ()
     needs_second: bool = False
+    needs_groups: bool = False  # x says which group each y belongs to
     help: str = ""
 
     def run(self, data: Data, **values) -> Output:
         settings = checked(self.label, self.params, values)
         if self.needs_second and data.second is None:
             raise FitTheSigmaError(f'"{self.label}" needs a second column')
+        if self.needs_groups and len(data.group_names) < 2:
+            raise FitTheSigmaError("At least two groups are needed")
         if len(data.y) < 2:
             raise FitTheSigmaError("There are not enough points for this operation")
         with np.errstate(all="ignore"):
@@ -113,9 +118,9 @@ class Operation:
 OPERATIONS: dict[str, Operation] = {}
 
 
-def operation(key, label, group, *params, needs_second=False, help=""):
+def operation(key, label, group, *params, needs_second=False, needs_groups=False, help=""):
     def register(function):
-        OPERATIONS[key] = Operation(key, label, group, function, params, needs_second, help)
+        OPERATIONS[key] = Operation(key, label, group, function, params, needs_second, needs_groups, help)
         return function
     return register
 
@@ -598,6 +603,91 @@ def compare(d, test):
               "levene": lambda: scipy.stats.levene(a, b)}[test]()
     return Output(numbers={f"Mean of {d.y_name}": float(a.mean()), f"Mean of {d.second_name}": float(b.mean()),
                            "Statistic": float(result.statistic), "p-value": float(result.pvalue)})
+
+
+MOST_PAIRS = 20  # groups compared two by two: beyond this the table is too long to read, and slow to calculate
+
+
+@operation("anova", "Compare groups (ANOVA)", "Statistics",
+           Param("test", "Test", "anova", "choice",
+                 (("anova", "ANOVA"), ("welch", "ANOVA, unequal variances (Welch)"), ("kruskal", "Kruskal–Wallis (ranks)"))),
+           needs_groups=True,
+           help="Do several groups have the same mean? The table compares them two by two, with p-values already corrected "
+                "for the number of comparisons.")
+def anova(d, test):
+    samples = [d.y[d.groups == k] for k in range(len(d.group_names))]
+    for name, v in zip(d.group_names, samples):
+        if len(v) < 2:
+            raise FitTheSigmaError(f'Group "{name}" has fewer than two values')
+    k, total = len(samples), len(d.y)
+    n = np.array([len(v) for v in samples], float)
+    mean, variance = np.array([v.mean() for v in samples]), np.array([v.var(ddof=1) for v in samples])
+    spread = variance.min() if test == "welch" else variance.max()
+    if not spread > 1e-28 * float(np.max(d.y**2)):  # also what rounding leaves of equal values
+        raise FitTheSigmaError("The values inside a group are all equal, so the test is not defined")
+    between, within = float(np.sum(n * (mean - d.y.mean()) ** 2)), float(np.sum((n - 1) * variance))
+    numbers: dict[str, object] = {"Groups": k, "Points": total}
+    if test == "kruskal":
+        result = scipy.stats.kruskal(*samples)
+        numbers |= {"H": float(result.statistic), "Degrees of freedom": k - 1, "p-value": float(result.pvalue)}
+    else:
+        if test == "anova":
+            dof = total - k
+            f = between / (k - 1) / (within / dof)
+        else:
+            w = n / variance
+            center = np.sum(w * mean) / w.sum()
+            loss = np.sum((1 - w / w.sum()) ** 2 / (n - 1))
+            f = np.sum(w * (mean - center) ** 2) / (k - 1) / (1 + 2 * (k - 2) / (k * k - 1) * loss)
+            dof = (k * k - 1) / (3 * loss)
+        numbers |= {"F": float(f), "Degrees of freedom": k - 1, "Degrees of freedom inside the groups": dof if test == "anova" else float(dof),
+                    "p-value": float(scipy.stats.f.sf(f, k - 1, dof)), "Part explained by the groups (η²)": between / (between + within)}
+    if np.isfinite(equal := float(scipy.stats.levene(*samples).pvalue)):
+        numbers["p-value for equal variances (Levene)"] = equal
+    if k > MOST_PAIRS:
+        return Output(numbers=numbers)
+    later, first = _pairs(k)
+    columns = [("Group", "", np.array([d.group_names[i] for i in later], object)),
+               ("Compared with", "", np.array([d.group_names[i] for i in first], object))]
+    if test == "kruskal":
+        middle = np.array([np.median(v) for v in samples])
+        p = np.array([scipy.stats.mannwhitneyu(samples[i], samples[j]).pvalue for i, j in zip(later, first)])
+        return Output([*columns, ("Difference of the medians", d.y_unit, middle[later] - middle[first]), ("p-value", "", _holm(p))], numbers)
+    difference = mean[later] - mean[first]
+    if test == "anova":  # Tukey-Kramer
+        error, dofs = np.sqrt(within / dof / 2 * (1 / n[later] + 1 / n[first])), np.full(len(later), float(dof))
+    else:  # Games-Howell
+        a, b = variance[later] / n[later], variance[first] / n[first]
+        error, dofs = np.sqrt((a + b) / 2), (a + b) ** 2 / (a**2 / (n[later] - 1) + b**2 / (n[first] - 1))
+    p = scipy.stats.studentized_range.sf(np.abs(difference) / error, k, dofs)
+    reach = _studentized_limit(k, dofs) * error
+    return Output([*columns, ("Difference of the means", d.y_unit, difference), ("95% interval, from", d.y_unit, difference - reach),
+                   ("95% interval, to", d.y_unit, difference + reach), ("p-value", "", np.clip(p, 0, 1))], numbers)
+
+
+def _pairs(k: int) -> tuple[np.ndarray, np.ndarray]:
+    """Every pair of groups once: the second with the first, the third with the first..."""
+    first, later = np.triu_indices(k, 1)
+    return later, first
+
+
+def _holm(p: np.ndarray) -> np.ndarray:
+    """p-values corrected for the number of comparisons."""
+    order = np.argsort(p)
+    stepped = np.maximum.accumulate(p[order] * np.arange(len(p), 0, -1))
+    out = np.empty(len(p))
+    out[order] = np.minimum(stepped, 1)
+    return out
+
+
+def _studentized_limit(k: int, dof: np.ndarray) -> np.ndarray:
+    """95% point of the studentized range. Each takes 0.2 s, so many of them are interpolated from a few: it is smooth in 1/dof."""
+    u, inverse = np.unique(1 / dof, return_inverse=True)
+    if len(u) <= 7:
+        return scipy.stats.studentized_range.ppf(0.95, k, 1 / u)[inverse]
+    nodes = (u[0] + u[-1]) / 2 - (u[-1] - u[0]) / 2 * np.cos(np.linspace(0, np.pi, 7))
+    exact = np.log(scipy.stats.studentized_range.ppf(0.95, k, 1 / nodes))
+    return np.exp(scipy.interpolate.BarycentricInterpolator(nodes, exact)(1 / dof))
 
 
 @operation("normality", "Normality", "Statistics", help="Shapiro–Wilk test. A small p-value means not Gaussian.")

@@ -151,7 +151,10 @@ class Source:
                 keep &= xs >= fit.x_min
             if fit.x_max is not None:
                 keep &= xs <= fit.x_max
-            residual = y.values[keep] - self.model(fit)(xs[keep] - fit.x_origin, *fit.values())
+            model = self.model(fit)
+            if len(fit.parameters) != len(model.parameters):
+                return None
+            residual = y.values[keep] - model(xs[keep] - fit.x_origin, *fit.values())
             sigma = self.sigma(table, y) if fit.use_sigma_y else None
             out = Series(xs[keep], residual, None, None if sigma is None else sigma[keep])
         else:
@@ -292,6 +295,18 @@ class Source:
             return y, half
         except FitTheSigmaError:
             return None
+
+    def stand(self, trace: Trace, x: float, row: int = -1) -> tuple[int, float] | None:
+        """Where a cursor can stand on a trace: a row, given or the closest to ``x``, and its x. On curves, row -1 and any x."""
+        if trace.kind in ("fit", "function"):
+            return (-1, x) if np.isfinite(x) else None
+        s = self.series(trace) if trace.kind in ("xy", "residuals") and trace.shape != "box" else None
+        if s is None:
+            return None
+        if row < 0:
+            away = np.where(np.isfinite(s.x) & np.isfinite(s.y), np.abs(s.x - x), np.inf)
+            row = int(np.argmin(away)) if len(away) and np.isfinite(away).any() else -1
+        return (row, float(s.x[row])) if 0 <= row < len(s.x) and np.isfinite(s.x[row]) else None
 
     # names
 

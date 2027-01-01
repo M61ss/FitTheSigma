@@ -2,6 +2,7 @@ import math
 
 import numpy as np
 import pytest
+from PySide6.QtGui import QImage, QPainter
 
 from fitthesigma.core.errors import FitTheSigmaError
 from fitthesigma.core.model import (
@@ -21,7 +22,7 @@ from fitthesigma.core.model import (
 from fitthesigma.core.project import Project
 from fitthesigma.plotting import markup
 from fitthesigma.plotting.export import export, render
-from fitthesigma.plotting.figure import Figure
+from fitthesigma.plotting.figure import Figure, size
 from fitthesigma.plotting.source import Source
 from fitthesigma.plotting.ticks import Scale, automatic_limits, make_scale, ticks
 from fitthesigma.session import Session
@@ -356,3 +357,90 @@ class TestNames:
         g = sp.plot("S", "who", ["v", "w"], "box")
         sp.delete_columns("S", ["who"])
         render(sp.project.by_name("graphs", g), sp.source, 60)
+
+
+# surfaces
+
+
+def surface(**settings):
+    sp = Session()
+    x, y = np.linspace(-3, 3, 25), np.linspace(-2, 2, 21)
+    z = np.exp(-(x - 1) ** 2 - y[:, None] ** 2)  # one hill, at (1, 0)
+    m = sp.new_matrix("Hill", z, x[0], x[1] - x[0], y[0], y[1] - y[0])
+    g = sp.plot_matrix(m, surface=True)
+    sp.style(g, 0, **settings)
+    return sp, sp.project.graphs[0]
+
+
+def drawn(sp, graph, dark=False):
+    w, h = size(graph)
+    image = QImage(600, int(600 * h / w), QImage.Format.Format_ARGB32)
+    painter = QPainter(image)
+    painter.scale(600 / w, 600 / w)
+    geometry = Figure(graph, sp.source, dark).paint(painter, w / 600)
+    painter.end()
+    return image, geometry
+
+
+def test_a_surface_fits_in_its_panel_however_it_is_turned():
+    sp, graph = surface()
+    box = np.array([(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)], float)
+    for azimuth in range(-180, 181, 45):
+        for elevation in (0, 20, 60, 90):
+            sp.view(graph.name, 0, turn=(azimuth, elevation))
+            _, (g,) = drawn(sp, graph)
+            page = g.view.project(box)
+            assert (page[:, 0] >= g.plot.left()).all() and (page[:, 0] <= g.plot.right()).all()
+            assert (page[:, 1] >= g.plot.top()).all() and (page[:, 1] <= g.plot.bottom()).all()
+
+
+def test_the_pointer_reads_the_summit_of_a_surface():
+    sp, graph = surface()
+    _, (g,) = drawn(sp, graph)
+    top = [float(g.x.fraction(1.0)), float(g.left.fraction(0.0)), 1.0]
+    assert g.view.nearest(g.view.point(*top), 50) == pytest.approx((1, 0, 1), abs=1e-9)
+    assert g.view.nearest(g.plot.topLeft(), 50) is None
+    assert (g.x.low, g.x.high) == pytest.approx((-3, 3)), "the corners are the values, without half a cell around"
+
+
+def test_the_hill_hides_what_is_behind_it():
+    """The same hill seen from both sides: its colour at the summit never gets covered by the plain."""
+    from fitthesigma.plotting.colors import colormap
+
+    for azimuth in (-60, 30, 120, -150):
+        sp, graph = surface(line="none")
+        sp.view(graph.name, 0, turn=(azimuth, 25))
+        image, (g,) = drawn(sp, graph)
+        summit = g.view.point(float(g.x.fraction(1.0)), float(g.left.fraction(0.0)), 0.97)
+        scale = 600 / size(graph)[0]
+        found = image.pixelColor(int(summit.x() * scale), int(summit.y() * scale))
+        top = np.array(colormap("viridis")[-1], int)
+        assert np.abs(np.array([found.red(), found.green(), found.blue()]) - top).max() < 40, azimuth
+
+
+def test_surfaces_with_holes_limits_logarithms_and_every_format(tmp_path):
+    sp = Session()
+    z = np.random.default_rng(0).lognormal(size=(200, 7))
+    z[50:80, 2:4] = np.nan
+    z[0, 0] = -1
+    m = sp.new_matrix("Rough", z, 0, 1, 0, -0.1)
+    g = sp.plot_matrix(m, surface=True, contours=3)
+    sp.axis(g, "x", min=1, max=4, reversed=True)
+    sp.style(g, 0, z_log=True, z_max=2)
+    sp.annotate(g, "Here", 2, -10, coords="data")
+    sp.layout(g, 2, 1)
+    sp.graph(g, share_x=True)
+    for suffix in ("pdf", "svg", "png"):
+        assert sp.export(g, tmp_path / f"s.{suffix}").stat().st_size > 2000
+    for name, values in (("Line", np.ones((1, 5))), ("Empty", np.full((3, 3), np.nan)), ("Flat", np.ones((3, 3)))):
+        sp.export(sp.plot_matrix(sp.new_matrix(name, values), surface=True), tmp_path / f"{name}.png")
+
+
+def test_residuals_of_a_fit_without_its_parameters_are_not_drawn(tmp_path):
+    sp = Session()
+    sp.new_table("D", {"x": [1.0, 2, 3], "y": [1.0, 2, 4]})
+    g = sp.plot("D", "x", "y")
+    sp.fit("D", "x", "y", "line", graph=g, residuals=True)
+    sp.project.fits[0].parameters = []
+    sp.project.notify()
+    assert sp.export(g, tmp_path / "r.png").exists()

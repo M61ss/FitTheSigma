@@ -179,6 +179,7 @@ class MatrixEditor(QWidget):
         bar.setContentsMargins(8, 4, 8, 4)
         bar.addWidget(tool("graph", tr("Draw as an image"), self.plot, tr("Image")))
         bar.addWidget(tool("range", tr("Draw contour lines"), lambda: self.plot(contours=10, image=False), tr("Contours")))
+        bar.addWidget(tool("surface", tr("Draw as a surface in space"), lambda: self.plot(surface=True), tr("Surface")))
         bar.addStretch()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

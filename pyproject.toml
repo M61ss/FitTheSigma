@@ -20,6 +20,9 @@ dependencies = [
   "igor2>=0.5.8",
   "contourpy>=1.2",
   "pillow>=10",
+  "pyserial>=3.5",
+  "pyvisa>=1.14",
+  "pyvisa-py>=0.7",
 ]
 
 [project.optional-dependencies]

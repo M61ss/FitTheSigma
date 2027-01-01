@@ -3,24 +3,17 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from fitthesigma.core import times
-from fitthesigma.core.model import Graph, Trace
+from fitthesigma.core.model import Cursor, Graph, Trace
 from fitthesigma.core.numbers import format_number
 from fitthesigma.i18n import tr
 from fitthesigma.plotting import markup
 from fitthesigma.plotting.source import Source
 from fitthesigma.plotting.ticks import Scale
-
-
-@dataclass
-class Mark:
-    trace: str  # id
-    row: int  # of the data; -1 on fits and functions
-    x: float
 
 
 @dataclass
@@ -48,8 +41,14 @@ def write(value: float, scale: Scale, digits: int = 7) -> str:
 class Cursors:
     def __init__(self, source: Source):
         self.source = source
-        self.marks: dict[str, Mark] = {}
+        self.marks: dict[str, Cursor] = {}
         self.active = "A"
+
+    def load(self, graph: Graph) -> None:
+        """Take the cursors saved with the graph."""
+        self.marks = {c.letter: replace(c) for c in graph.cursors}
+        if self.marks and self.active not in self.marks:
+            self.active = next(iter(self.marks))
 
     def clear(self) -> None:
         self.marks.clear()
@@ -57,21 +56,10 @@ class Cursors:
 
     def attach(self, letter: str, trace: Trace, x: float, row: int = -1) -> bool:
         """Put a cursor on a trace, at a row or at the point closest to x."""
-        if trace.kind in ("fit", "function"):
-            row = -1
-        elif trace.kind in ("xy", "residuals") and trace.shape != "box":
-            s = self.source.series(trace)
-            if s is None:
-                return False
-            if row < 0:
-                away = np.where(np.isfinite(s.y), np.abs(s.x - x), np.inf)
-                row = int(np.argmin(away)) if len(away) and np.isfinite(away).any() else -1
-            if not 0 <= row < len(s.x):
-                return False
-            x = float(s.x[row])
-        else:
+        place = self.source.stand(trace, float(x), row)
+        if place is None:
             return False
-        self.marks[letter] = Mark(trace.id, row, float(x))
+        self.marks[letter] = Cursor(letter, trace.id, *place)
         self.active = letter
         return True
 

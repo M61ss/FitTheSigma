@@ -42,11 +42,20 @@ class Browser(QWidget):
         ctx.changed.connect(self.refresh)
         ctx.selection.connect(self._follow)
         self._folded: set[str] = set()
+        self._shown: list | None = None  # what the tree was made from
         self.tree.itemCollapsed.connect(lambda i: self._folded.add(i.data(0, ID)))
         self.tree.itemExpanded.connect(lambda i: self._folded.discard(i.data(0, ID)))
         self.refresh()
 
     def refresh(self) -> None:
+        items = {i.id: i for i in self.ctx.project.items()}
+        shown = [(i.id, i.name, isinstance(i, Fit) and self.ctx.session.outdated(i)) for i in items.values()]
+        if shown == self._shown:  # only the contents changed; making the tree again would interrupt a renaming
+            for node in self._nodes():
+                if isinstance(item := items[node.data(0, ID)], Table):
+                    node.setToolTip(0, self._size(item))
+            return
+        self._shown = shown
         self.tree.blockSignals(True)
         self.tree.clear()
         for section, title, icon in GROUPS:
@@ -66,13 +75,17 @@ class Browser(QWidget):
                     node.setToolTip(0, tr("The data changed after this fit. Fit again to update it."))
                     node.setForeground(0, QColor(theme.current.warning))
                 elif isinstance(item, Table):
-                    node.setToolTip(0, tr("{r} rows, {c} columns", r=item.rows, c=len(item.columns)))
+                    node.setToolTip(0, self._size(item))
                 group.addChild(node)
             group.setExpanded(section not in self._folded)
         self.tree.blockSignals(False)
         self.empty.setVisible(self.tree.topLevelItemCount() == 0)
         self.tree.setVisible(self.tree.topLevelItemCount() > 0)
         self._follow()
+
+    @staticmethod
+    def _size(table: Table) -> str:
+        return tr("{r} rows, {c} columns", r=table.rows, c=len(table.columns))
 
     def _nodes(self):
         for i in range(self.tree.topLevelItemCount()):
@@ -105,6 +118,7 @@ class Browser(QWidget):
         item = self.ctx.project.get(node.data(0, ID))
         if item is not None and node.text(0) != item.name:
             self.ctx.do(self.ctx.session.rename, item.name, node.text(0))
+            self._shown = None  # a refused name must go away
             self.refresh()
 
     def rename_current(self) -> None:

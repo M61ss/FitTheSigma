@@ -6,7 +6,7 @@ come before general ones.
 
 CATALOG: dict[str, str] = {
     # Menus and commands
-    "&Analysis": "&Analisi",
+    "&Analysis": "A&nalisi",
     "&Data": "&Dati",
     "&Edit": "&Modifica",
     "&Graph": "&Grafico",
@@ -36,6 +36,7 @@ CATALOG: dict[str, str] = {
     "Import text with options…": "Importa testo con opzioni…",
     "Import {name}": "Importa {name}",
     "Language": "Lingua",
+    "Line {n}: ": "Riga {n}: ",
     "Main commands": "Comandi principali",
     "New calculated column": "Nuova colonna calcolata",
     "New graph": "Nuovo grafico",
@@ -182,10 +183,10 @@ CATALOG: dict[str, str] = {
         "Il progetto è ancora aperto: per sicurezza salvalo con un nuovo nome.\nI dettagli sono in {path}",
     "The project could not be saved: {reason}": "Il progetto non è stato salvato: {reason}",
     "Version {v}": "Versione {v}",
-    "Free and open-source software under the MIT licence. It uses Qt, NumPy, SciPy, h5py, openpyxl, Pillow, contourpy and "
-    "igor2, each under its own licence.":
-        "Software libero e open source con licenza MIT. Usa Qt, NumPy, SciPy, h5py, openpyxl, Pillow, contourpy e igor2, "
-        "ciascuno con la propria licenza.",
+    "Free and open-source software under the MIT licence. It uses Qt, NumPy, SciPy, h5py, openpyxl, Pillow, contourpy, "
+    "igor2, pySerial and PyVISA, each under its own licence.":
+        "Software libero e open source con licenza MIT. Usa Qt, NumPy, SciPy, h5py, openpyxl, Pillow, contourpy, igor2, "
+        "pySerial e PyVISA, ciascuno con la propria licenza.",
     "Qt is © The Qt Company Ltd. and other contributors. Qt and igor2 are under the GNU LGPL, version 3: its text, and that "
     "of the GNU GPL, are among the licences.":
         "Qt è © The Qt Company Ltd. e altri contributori. Qt e igor2 sono sotto la GNU LGPL, versione 3: il suo testo e quello "
@@ -230,7 +231,6 @@ CATALOG: dict[str, str] = {
     "Uncertainties are propagated from the columns used.": "Le incertezze sono propagate dalle colonne usate.",
     "Fits, error bars and calculated columns use it automatically.":
         "Fit, barre d'errore e colonne calcolate la usano automaticamente.",
-    "Plot the selected columns": "Disegna le colonne selezionate",
     "{n} values   mean {mean}   σ {sd}   sum {sum}": "{n} valori   media {mean}   σ {sd}   somma {sum}",
     "{r} rows, {c} columns": "{r} righe, {c} colonne",
     "First x": "Primo x",
@@ -918,4 +918,86 @@ CATALOG: dict[str, str] = {
     "The profile lies outside the matrix": "Il profilo è fuori dalla matrice",
     'Table "{name}" does not hold a profile': 'La tabella "{name}" non contiene un profilo',
     "The result has numbers that are too large": "Il risultato contiene numeri troppo grandi",
+    # Instruments, groups, surfaces and dragged columns
+    '"{name}" works on one column at a time': '"{name}" lavora su una colonna alla volta',
+    "{address} cannot be opened: {reason}": "{address} non si può aprire: {reason}",
+    "{address} does not send lines of text. Check the speed.":
+        "{address} non invia righe di testo. Controlla la velocità.",
+    "{address} no longer answers: {reason}": "{address} non risponde più: {reason}",
+    "A surface takes the whole panel": "Una superficie occupa tutto il pannello",
+    "ANOVA, unequal variances (Welch)": "ANOVA, varianze diverse (Welch)",
+    "Add to this graph": "Aggiungi a questo grafico",
+    "Add with an axis on the right": "Aggiungi con un asse a destra",
+    "Ask every (s)": "Chiedi ogni (s)",
+    "At least two groups are needed": "Servono almeno due gruppi",
+    "Change x": "Cambia x",
+    "Choose an instrument first": "Scegli prima uno strumento",
+    "Choose at least one column": "Scegli almeno una colonna",
+    "Compare groups (ANOVA)": "Confronta gruppi (ANOVA)",
+    "Compared with": "Confrontato con",
+    "Cursors are called A and B": "I cursori si chiamano A e B",
+    "Degrees of freedom inside the groups": "Gradi di libertà dentro i gruppi",
+    "Difference of the means": "Differenza delle medie",
+    "Difference of the medians": "Differenza delle mediane",
+    "Do several groups have the same mean? The table compares them two by two, with p-values already corrected for the number of comparisons.":
+        "Più gruppi hanno la stessa media? La tabella li confronta a due a due, con p-value già corretti per il numero di confronti.",
+    "Drag to turn the surface": "Trascina per girare la superficie",
+    "Draw as a surface in space": "Disegna come superficie nello spazio",
+    "Each line that arrives becomes a row: the time and the numbers found in the line.":
+        "Ogni riga che arriva diventa una riga della tabella: il tempo e i numeri trovati.",
+    "End of the question": "Fine della domanda",
+    "Group": "Gruppo",
+    'Group "{name}" has fewer than two values': 'Il gruppo "{name}" ha meno di due valori',
+    "Groups": "Gruppi",
+    "Groups have no range of x": "I gruppi non hanno un intervallo di x",
+    "Instrument": "Strumento",
+    "Kruskal–Wallis (ranks)": "Kruskal–Wallis (ranghi)",
+    "Look for instruments on USB, GPIB and the local network":
+        "Cerca strumenti su USB, GPIB e nella rete locale",
+    "Measurement": "Misura",
+    "Mesh on the surface": "Reticolo sulla superficie",
+    "New measurement": "Nuova misura",
+    "No other instruments were found. You can type the address.":
+        "Non ho trovato altri strumenti. Puoi scrivere l'indirizzo.",
+    "None: it sends by itself": "Nessuna: invia da solo",
+    "Nothing": "Niente",
+    "Nothing arrives from {address}. Check the speed, the question and the cable.":
+        "Da {address} non arriva niente. Controlla la velocità, la domanda e il cavo.",
+    "One group for each column": "Un gruppo per ogni colonna",
+    "Only numbers can be added while measuring": "Durante una misura si possono aggiungere solo numeri",
+    "Part explained by the groups (η²)": "Parte spiegata dai gruppi (η²)",
+    "Plot the selected columns. Their headings can also be dragged onto a graph.":
+        "Disegna le colonne selezionate. Puoi anche trascinare le loro intestazioni su un grafico.",
+    "Plot while measuring": "Disegna durante la misura",
+    "Question": "Domanda",
+    "Read from an instrument": "Leggi da uno strumento",
+    "Read from an instrument…": "Leggi da uno strumento…",
+    "Seen from above by (°)": "Vista dall'alto di (°)",
+    "Speed (baud)": "Velocità (baud)",
+    "Start measuring": "Inizia la misura",
+    "Stop measuring": "Ferma la misura",
+    "Stop the measurement that is going on first": "Ferma prima la misura in corso",
+    "Surface": "Superficie",
+    "Surface in space": "Superficie nello spazio",
+    "The columns being measured are gone, so the measurement has stopped":
+        "Le colonne della misura non ci sono più, quindi la misura si è fermata",
+    "The search for instruments failed: {reason}": "La ricerca degli strumenti non è riuscita: {reason}",
+    "The table being measured is gone, so the measurement has stopped":
+        "La tabella della misura non c'è più, quindi la misura si è fermata",
+    "The time between two questions must be zero or more": "Il tempo tra due domande deve essere zero o più",
+    "The values inside a group are all equal, so the test is not defined":
+        "I valori dentro un gruppo sono tutti uguali, quindi il test non è definito",
+    'There are no numbers in what {address} sends: "{line}"':
+        'In quello che invia {address} non ci sono numeri: "{line}"',
+    'This panel has no curve of table "{name}"': 'Questo pannello non ha curve della tabella "{name}"',
+    "Turned by (°)": "Girata di (°)",
+    "Use {name} as x": "Usa {name} come x",
+    "Waiting for {address}": "In attesa di {address}",
+    "What the instrument expects before each reading, for example MEAS:VOLT?":
+        "Quello che lo strumento si aspetta prima di ogni lettura, per esempio MEAS:VOLT?",
+    "With a column of groups, choose one column of values":
+        "Con una colonna di gruppi, scegli una sola colonna di valori",
+    "You can also drag the surface to turn it": "Puoi anche trascinare la superficie per girarla",
+    "p-value for equal variances (Levene)": "p-value per varianze uguali (Levene)",
+    "{name}: {n} rows from {address}": "{name}: {n} righe da {address}",
 }

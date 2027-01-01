@@ -52,7 +52,7 @@ class Application:
         old.recovery_timer.stop()
         previous = self.ctx
         self._configure()
-        self.ctx = Context(self.settings, previous.session)
+        self.ctx = Context(self.settings, previous.session, previous.recorder)
         previous.close()
         self.window = self._window()
         for item_id, _ in opened:
@@ -131,14 +131,27 @@ def _self_test_analysis(session: Session, folder: Path) -> None:
     y = np.sin(2 * np.pi * 3 * t) + 0.1 * np.random.default_rng(0).normal(size=400)
     session.new_table("Test", {"t (s)": t, "y": y, "z": np.cos(t) * y, "name": ["a", "b"] * 200})
     session.column("Test", "y", uncertainty=0.1)
-    for key in OPERATIONS:
-        session.analyze(key, "Test", "t", "y", second="z")
+    for key, operation in OPERATIONS.items():
+        session.analyze(key, "Test", "name" if operation.needs_groups else "t", "y", second="z")
     for method, _ in GRID_METHODS:
         matrix = session.to_matrix("Test", "y", "z", "t", method=method)
     for key in MATRIX_OPERATIONS:
         session.transform(matrix, key)
     session.export(session.plot("Test", "name", "y", "box"), folder / "box.pdf")
     session.export(session.plot_matrix(matrix, contours=5), folder / "matrix.pdf")
+    session.export(session.plot_matrix(matrix, surface=True), folder / "surface.pdf")
+
+
+def _self_test_instruments() -> None:
+    """Both ways of reaching an instrument are there. None has to be connected."""
+    from fitthesigma.io import instruments
+
+    instruments.serial_ports()
+    with instruments.Instrument("loop://") as line:
+        line.write("1.5")
+        assert line.read() == "1.5"
+    with instruments._manager() as manager:
+        manager.list_resources("TCPIP?*::SOCKET")
 
 
 def _self_test(application: Application) -> None:
@@ -158,6 +171,7 @@ def _self_test(application: Application) -> None:
                 path = application.ctx.session.export(table, Path(folder) / f"t.{suffix}")
                 application.ctx.session.load(path)
             _self_test_analysis(application.ctx.session, Path(folder))
+            _self_test_instruments()
             import h5py  # noqa: F401
             import igor2  # noqa: F401
         ok = True

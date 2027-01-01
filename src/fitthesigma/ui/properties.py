@@ -308,6 +308,17 @@ class GraphPage(Page):
         self.contours = NumberEdit(integer=True, required=True)
         self.contours.committed.connect(lambda v: self._style(contours=int(min(max(v, 0), 50))))
         s.row(tr("Contour lines"), self.contours)
+        self.surface = Check(tr("Surface in space"))
+        self.surface.chosen.connect(lambda v: self._style(surface=v, line="solid" if v else "none"))
+        s.wide(self.surface)
+        self.mesh = Check(tr("Mesh on the surface"))
+        self.mesh.chosen.connect(lambda v: self._style(line="solid" if v else "none"))
+        s.wide(self.mesh)
+        self.azimuth, self.elevation = NumberEdit(required=True), NumberEdit(required=True)
+        for key, w, title in (("azimuth", self.azimuth, "Turned by (°)"), ("elevation", self.elevation, "Seen from above by (°)")):
+            w.committed.connect(lambda v, k=key: self._panel(**{k: v}))
+            w.setToolTip(tr("You can also drag the surface to turn it"))
+            s.row(tr(title), w)
         self.show_image, self.z_log, self.colorbar = Check(tr("Colour the values")), Check(tr("Logarithmic")), Check(tr("Colour bar"))
         self.image_checks = {"show_image": self.show_image, "z_log": self.z_log, "colorbar": self.colorbar}
         for key, w in self.image_checks.items():
@@ -376,10 +387,8 @@ class GraphPage(Page):
     def axis_panel(self, which: str) -> int:
         """Index of the panel whose axis is edited: shared x axes belong to the lowest panel."""
         graph, panel = self.graph(), self.panel()
-        if which == "x" and graph.share_x:
-            owner = max((p for p in graph.panels if p.column == panel.column), key=lambda p: p.row)
-            return graph.panels.index(owner)
-        return graph.panels.index(panel)
+        owner = graph.x_owner(panel) if which == "x" else panel
+        return next(i for i, p in enumerate(graph.panels) if p is owner)
 
     def show_section(self, name: str) -> None:
         if name in self.axis_forms:
@@ -478,6 +487,13 @@ class GraphPage(Page):
             self.contours.set_value(trace.contours)
             for key, w in self.image_checks.items():
                 w.set_value(getattr(trace, key))
+            self.surface.set_value(trace.surface)
+            self.mesh.set_value(trace.line != "none")
+            self.azimuth.set_value(round(panel.azimuth, 1))
+            self.elevation.set_value(round(panel.elevation, 1))
+            for w in (self.mesh, self.azimuth, self.elevation):
+                self.image.form.setRowVisible(w, trace.surface)
+            self.image.form.setRowVisible(self.show_image, not trace.surface)
         elif trace:
             curve = trace.kind in ("fit", "function")
             form, data = self.look.form, None if curve else source.series(trace)

@@ -2,6 +2,18 @@
 
 Notable changes for people who use the app. Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- Read from an instrument: serial ports (Arduino, multimeters, balances) and VISA instruments fill a table and a graph while they
+  measure. Undo never takes measured rows away.
+- Matrices as surfaces in space, to turn with the mouse and export in PDF and SVG like any figure.
+- Compare groups: ANOVA, Welch and Kruskal–Wallis, with a table that compares the groups two by two.
+- Columns can be dragged from a table onto a graph: to add curves, to change x, or for an axis on the right.
+- Cursors are saved with the project.
+- The interface also speaks French, German and Spanish.
+- A damaged project with residuals of an incomplete fit now opens.
+- In Italian, errors in scripts now give the line in Italian, and the menus Analisi and Aiuto have different keys.
+
 ## [0.1.0] - 2027-01-01
 
 First version.

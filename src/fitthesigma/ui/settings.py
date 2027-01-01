@@ -10,7 +10,7 @@ from pathlib import Path
 
 DEFAULTS = {
     "language": "", "theme": "system", "figure_follows_theme": True, "recent": [], "geometry": "", "state": "",
-    "export_dpi": 300, "decimal": ".", "last_folder": "", "welcome": True,
+    "export_dpi": 300, "decimal": ".", "last_folder": "", "welcome": True, "instrument": {},
 }
 
 

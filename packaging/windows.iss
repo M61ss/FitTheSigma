@@ -31,13 +31,22 @@ CloseApplications=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "french"; MessagesFile: "compiler:Languages\French.isl"
+Name: "german"; MessagesFile: "compiler:Languages\German.isl"
 Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [CustomMessages]
 english.Associate=Open .sigma projects with FitTheSigma
+french.Associate=Ouvrir les projets .sigma avec FitTheSigma
+german.Associate=.sigma-Projekte immer mit FitTheSigma starten
 italian.Associate=Apri i progetti .sigma con FitTheSigma
+spanish.Associate=Abrir los proyectos .sigma con FitTheSigma
 english.Project=FitTheSigma project
+french.Project=Projet FitTheSigma
+german.Project=FitTheSigma-Projekt
 italian.Project=Progetto di FitTheSigma
+spanish.Project=Proyecto de FitTheSigma
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

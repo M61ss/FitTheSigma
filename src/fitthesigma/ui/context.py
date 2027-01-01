@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 from fitthesigma.core.errors import FitTheSigmaError
 from fitthesigma.i18n import tr
 from fitthesigma.session import Session
+from fitthesigma.ui.recorder import Recorder
 from fitthesigma.ui.settings import Settings
 
 
@@ -21,10 +22,11 @@ class Context(QObject):
     preview_changed = Signal()  # the dashed curve of the fit panel
     range_changed = Signal()  # the x range chosen for fits and analysis
 
-    def __init__(self, settings: Settings | None = None, session: Session | None = None):
+    def __init__(self, settings: Settings | None = None, session: Session | None = None, recorder: Recorder | None = None):
         super().__init__()
         self.settings = settings or Settings()
         self.session = session or Session(tr)
+        self.recorder = recorder or Recorder(self.session)
         self.item_id = ""  # document in the active tab
         self.panel = 0  # selected panel and trace of the active graph
         self.trace = 0
@@ -34,9 +36,13 @@ class Context(QObject):
         self._timer = QTimer(self, singleShot=True, interval=0)
         self._timer.timeout.connect(self.changed)
         self.session.project.subscribe(self._timer.start)
+        self.recorder.message.connect(self.message)
+        self.recorder.opened.connect(self.open_item)
 
     def close(self) -> None:
         self.session.project.unsubscribe(self._timer.start)
+        self.recorder.message.disconnect(self.message)
+        self.recorder.opened.disconnect(self.open_item)
         self._timer.stop()
 
     @property

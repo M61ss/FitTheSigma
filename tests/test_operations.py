@@ -85,7 +85,8 @@ def test_average_and_crossings_and_ttest():
 
 def test_every_operation_runs_with_defaults():
     rng = np.random.default_rng(3)
-    d = Data(T, SINE.y + rng.normal(0, 0.1, len(T)), sigma=np.ones(len(T)), second=rng.normal(size=len(T)))
+    d = Data(T, SINE.y + rng.normal(0, 0.1, len(T)), sigma=np.ones(len(T)), second=rng.normal(size=len(T)),
+             groups=np.arange(len(T)) % 3, group_names=("a", "b", "c"))
     for op in OPERATIONS.values():
         out = op.run(d)
         assert out.columns or out.numbers, op.key
@@ -150,3 +151,85 @@ def test_signals_that_are_flat_or_short(key):
             OPERATIONS[key].run(Data(np.arange(len(y), dtype=float), y))
         except FitTheSigmaError as exc:
             assert str(exc)
+
+
+# groups: NIST StRD (SiRstv), and PlantGrowth as analysed by R
+
+SILICON = [[196.3052, 196.1240, 196.1890, 196.2569, 196.3403], [196.3042, 196.3825, 196.1669, 196.3257, 196.0422],
+           [196.1303, 196.2005, 196.2889, 196.0343, 196.1811], [196.2795, 196.1748, 196.1494, 196.1485, 195.9885],
+           [196.2119, 196.1051, 196.1850, 196.0052, 196.2090]]
+PLANTS = {"ctrl": [4.17, 5.58, 5.18, 6.11, 4.50, 4.61, 5.17, 4.53, 5.33, 5.14],
+          "trt1": [4.81, 4.17, 4.41, 3.59, 5.87, 3.83, 6.03, 4.89, 4.32, 4.69],
+          "trt2": [6.31, 5.12, 5.54, 5.50, 5.37, 5.29, 4.92, 6.15, 5.80, 5.26]}
+
+
+def grouped(*samples, names=None, **options):
+    y, groups = np.concatenate(samples), np.repeat(np.arange(len(samples)), [len(s) for s in samples])
+    names = names or [f"g{i}" for i in range(len(samples))]
+    return OPERATIONS["anova"].run(Data(groups.astype(float), y, groups=groups, group_names=tuple(names)), **options)
+
+
+def test_anova_gives_the_certified_value():
+    out = grouped(*SILICON).numbers
+    assert out["F"] == pytest.approx(1.18046237440255, rel=1e-9)
+    assert out["Part explained by the groups (η²)"] == pytest.approx(0.190999039051129, rel=1e-9)
+    assert (out["Degrees of freedom"], out["Degrees of freedom inside the groups"]) == (4, 20)
+
+
+def test_anova_and_tukey_agree_with_r():
+    out = grouped(*PLANTS.values(), names=list(PLANTS))
+    assert out.numbers["F"] == pytest.approx(4.846, abs=5e-4) and out.numbers["p-value"] == pytest.approx(0.01591, abs=5e-6)
+    columns = {name: values for name, _, values in out.columns}
+    assert list(zip(columns["Group"], columns["Compared with"])) == [("trt1", "ctrl"), ("trt2", "ctrl"), ("trt2", "trt1")]
+    assert columns["Difference of the means"] == pytest.approx([-0.371, 0.494, 0.865])
+    assert columns["95% interval, from"] == pytest.approx([-1.0622161, -0.1972161, 0.1737839], abs=1e-5)
+    assert columns["95% interval, to"] == pytest.approx([0.3202161, 1.1852161, 1.5562161], abs=1e-5)
+    assert columns["p-value"] == pytest.approx([0.3908711, 0.1979960, 0.0120064], abs=1e-5)
+
+
+def test_welch_and_kruskal_agree_with_r():
+    welch = grouped(*PLANTS.values(), test="welch").numbers
+    assert welch["F"] == pytest.approx(5.181, abs=5e-4) and welch["p-value"] == pytest.approx(0.01739, abs=5e-6)
+    assert welch["Degrees of freedom inside the groups"] == pytest.approx(17.128, abs=5e-4)
+    ranks = grouped(*PLANTS.values(), test="kruskal")
+    assert ranks.numbers["H"] == pytest.approx(7.9882, abs=5e-5) and ranks.numbers["p-value"] == pytest.approx(0.01842, abs=5e-6)
+
+
+def test_welch_with_two_groups_is_the_t_test_of_welch():
+    import scipy.stats
+
+    rng = np.random.default_rng(1)
+    a, b = rng.normal(0, 1, 12), rng.normal(1, 4, 20)
+    out, t = grouped(a, b, test="welch"), scipy.stats.ttest_ind(a, b, equal_var=False)
+    interval = t.confidence_interval()
+    columns = {name: values for name, _, values in out.columns}
+    assert out.numbers["F"] == pytest.approx(t.statistic**2) and out.numbers["p-value"] == pytest.approx(t.pvalue)
+    assert columns["p-value"][0] == pytest.approx(t.pvalue, rel=1e-6)
+    assert -columns["95% interval, from"][0] == pytest.approx(interval.high, rel=1e-5)
+
+
+def test_limits_of_many_pairs_are_as_good_as_the_exact_ones():
+    import scipy.stats
+
+    from fitthesigma.analysis.operations import _studentized_limit
+
+    dof = np.array([2.5, 3, 4, 5.5, 8, 12, 19, 30, 55, 200.0])
+    some = [1, 4, 7]
+    assert _studentized_limit(10, dof)[some] == pytest.approx(scipy.stats.studentized_range.ppf(0.95, 10, dof[some]), rel=1e-4)
+
+
+def test_correction_of_holm():
+    from fitthesigma.analysis.operations import _holm
+
+    assert _holm(np.array([0.01, 0.04, 0.03, 0.005])) == pytest.approx([0.03, 0.06, 0.06, 0.02])
+
+
+@pytest.mark.parametrize("samples, message", [([[1, 2, 3]], "two groups"), ([[1, 2], [3]], 'Group "g1"'), ([[0.1] * 3, [0.3] * 3], "all equal")])
+def test_groups_that_cannot_be_compared(samples, message):
+    with pytest.raises(FitTheSigmaError, match=message):
+        grouped(*samples)
+
+
+def test_many_groups_have_no_table():
+    out = grouped(*np.random.default_rng(0).normal(size=(21, 4)))
+    assert not out.columns and out.numbers["Groups"] == 21
