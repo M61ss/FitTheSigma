@@ -174,7 +174,8 @@ def fit(model: Model, x, y, sigma_y=None, sigma_x=None, start=None, fixed=None, 
     predicted = model(x, *p)
     residual = y - predicted
     rss = float(np.sum(residual**2))
-    chi2 = float(np.sum((residual / spread(p)) ** 2)) if weighted else None
+    distance = np.abs(residual / spread(p)) if weighted else None  # of each point from the curve, in sigmas
+    chi2 = float(np.sum(distance**2)) if weighted else None
     if not weighted:
         # partial is y_scale^2 (J^T J)^-1; the scatter of the data sets the size of the errors.
         if dof <= 0:
@@ -194,6 +195,7 @@ def fit(model: Model, x, y, sigma_y=None, sigma_x=None, start=None, fixed=None, 
         "chi2": chi2, "chi2_reduced": chi2 / dof if weighted and dof > 0 else None,
         "p_value": float(scipy.special.chdtrc(dof, chi2)) if weighted and dof > 0 else None,
         "residual_sd": float(np.sqrt(rss / dof)) if dof > 0 else None,
+        "farthest": float(distance.max()) if weighted else None,
         "weighted": weighted,
     }
     return FitResult(p, stderr, covariance, out, warnings)

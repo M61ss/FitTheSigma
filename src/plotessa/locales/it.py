@@ -463,6 +463,7 @@ CATALOG: dict[str, str] = {
     "χ² reduced": "χ² ridotto",
     "The data agree with this function within their uncertainties.":
         "I dati sono compatibili con questa funzione entro le incertezze.",
+    "What the sigma?! A point is {n}σ away from the curve.": "What the sigma?! Un punto dista {n}σ dalla curva.",
     "The agreement is weak: check the function and the uncertainties.":
         "L'accordo è debole: controlla la funzione e le incertezze.",
     "The data do not agree with this function within their uncertainties.":

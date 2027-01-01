@@ -26,7 +26,7 @@ RANGES = {
     Matrix: {"x0": (-1e300, 1e300), "dx": (-1e300, 1e300), "y0": (-1e300, 1e300), "dy": (-1e300, 1e300)},
     Fit: {"x_origin": (-1e300, 1e300)},
 }
-_NUMBERS = ("points", "dof", "rss", "r2", "chi2", "chi2_reduced", "p_value", "residual_sd")
+_NUMBERS = ("points", "dof", "rss", "r2", "chi2", "chi2_reduced", "p_value", "residual_sd", "farthest")
 
 
 def out_of_range(item) -> str:
