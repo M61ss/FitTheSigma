@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QCheckBox, QGridLayout, QHBoxLayout,
 from plotessa.analysis import models, report
 from plotessa.core.errors import PlotessaError
 from plotessa.core.model import Fit, Graph
+from plotessa.core.numbers import format_number
 from plotessa.i18n import tr
 from plotessa.plotting import markup
 from plotessa.ui.context import Context
@@ -404,6 +405,9 @@ class FitPanel(Page):
         out += f"<table style='margin-top:6px'>{numbers}</table>"
         if sentence := report.verdict(fit):
             out += f"<p>{html.escape(tr(sentence))}</p>"
+        if (fit.stats.get("farthest") or 0) > 5:  # a joke, only here: it must not end up in someone's report
+            n = format_number(fit.stats["farthest"], 2)
+            out += f"<p>{html.escape(tr('What the sigma?! A point is {n}σ away from the curve.', n=n))}</p>"
         notes = [tr(w) for w in fit.warnings]
         if self.session.outdated(fit):
             notes.insert(0, tr("The data changed after this fit. Fit again to update it."))

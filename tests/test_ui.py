@@ -12,6 +12,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from plotessa import i18n
+from plotessa.analysis import report
 from plotessa.app import Application
 from plotessa.ui import dialogs, recovery
 from plotessa.ui.settings import Settings
@@ -292,6 +293,21 @@ def test_fit_from_the_panel(window):
     assert fit.values() == pytest.approx([2, 1])
     assert len(window.ctx.item.panels) == 2
     assert "m" in panel.outcome.text() and panel.result.isVisibleTo(panel)
+
+
+@pytest.mark.parametrize("jump, surprised", [(4.0, False), (30.0, True)])
+def test_a_point_beyond_five_sigma_is_a_surprise(window, jump, surprised):
+    sp = window.ctx.session
+    x = np.arange(20.0)
+    y = 2 * x + 1
+    y[10] += jump
+    sp.new_table("Run", {"x": x, "y": y})
+    sp.column("Run", "y", uncertainty=1.0)
+    sp.fit("Run", "x", "y", "line")
+    fit = window.ctx.project.fits[0]
+    assert (fit.stats["farthest"] > 5) is surprised
+    assert ("What the sigma" in window.fit_panel._html(fit)) is surprised
+    assert "What the sigma" not in report.as_text(fit)
 
 
 def test_every_function_can_be_chosen(window):
