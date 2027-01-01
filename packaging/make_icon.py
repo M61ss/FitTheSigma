@@ -68,7 +68,7 @@ def as_pil(image: QImage) -> Image.Image:
 
 if __name__ == "__main__":
     app = QGuiApplication([])
-    resources = ROOT / "src" / "plotessa" / "resources"
+    resources = ROOT / "src" / "fitthesigma" / "resources"
     sizes = (16, 20, 24, 32, 40, 48, 64, 128, 256)
     pictures = [as_pil(draw(s)) for s in sizes]
     pictures[-1].save(resources / "icon.png", optimize=True)

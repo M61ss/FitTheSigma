@@ -29,7 +29,7 @@ fits, figures for reports).
 
 ## To publish a version
 
-1. Update `__version__` in `src/plotessa/__init__.py` and `CHANGELOG.md`, and merge.
+1. Update `__version__` in `src/fitthesigma/__init__.py` and `CHANGELOG.md`, and merge.
 2. Push the tag `vX.Y.Z`, the same as `__version__`: it prepares a draft release with packages and checksums.
 3. Check the draft and publish it by hand.
 

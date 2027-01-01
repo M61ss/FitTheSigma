@@ -1,11 +1,11 @@
 import numpy as np
 import pytest
 
-from plotessa.core.errors import PlotessaError
-from plotessa.core.model import Column, Matrix, Table, Uncertainty
-from plotessa.io import readers
-from plotessa.io.readers import default_name, read
-from plotessa.io.writers import write_matrix, write_table
+from fitthesigma.core.errors import FitTheSigmaError
+from fitthesigma.core.model import Column, Matrix, Table, Uncertainty
+from fitthesigma.io import readers
+from fitthesigma.io.readers import default_name, read
+from fitthesigma.io.writers import write_matrix, write_table
 
 
 def load(tmp_path, content, name="run.csv", encoding="utf-8"):
@@ -138,13 +138,13 @@ def test_problems_are_explained(tmp_path):
     (tmp_path / "binary.dat").write_bytes(bytes(range(256)) * 4)
     (tmp_path / "bad.xlsx").write_text("no")
     for name in ("empty.csv", "binary.dat", "bad.xlsx", "missing.csv"):
-        with pytest.raises(PlotessaError):
+        with pytest.raises(FitTheSigmaError):
             read(tmp_path / name)
 
 
 def test_pickles_are_never_loaded(tmp_path):
     np.save(tmp_path / "a.npy", np.array([{"a": 1}], dtype=object), allow_pickle=True)
-    with pytest.raises(PlotessaError):
+    with pytest.raises(FitTheSigmaError):
         read(tmp_path / "a.npy")
 
 

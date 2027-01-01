@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 from scipy import stats
 
-from plotessa.analysis.operations import OPERATIONS, Data
-from plotessa.core.errors import PlotessaError
+from fitthesigma.analysis.operations import OPERATIONS, Data
+from fitthesigma.core.errors import FitTheSigmaError
 
 T = np.arange(0, 10, 0.01)
 SINE = Data(T, 3 * np.sin(2 * np.pi * 5 * T) + 1, "t", "V", "s", "V")
@@ -96,14 +96,14 @@ def test_bad_input_is_explained():
     uneven = Data(np.array([0, 1, 5.0]), np.array([1, 2, 3.0]))
     for key, kw in [("fft", {}), ("smooth", {"window": 1}), ("smooth", {"nope": 1}), ("compare", {}),
                     ("smooth", {"method": "x"})]:
-        with pytest.raises(PlotessaError):
+        with pytest.raises(FitTheSigmaError):
             run(key, uneven, **kw)
 
 
 @pytest.mark.parametrize("value", [None, "many", float("nan"), float("inf")])
 def test_options_that_are_not_numbers(value):
     for key, option in (("smooth", "window"), ("baseline", "stiffness")):
-        with pytest.raises(PlotessaError, match="number is needed|out of range"):
+        with pytest.raises(FitTheSigmaError, match="number is needed|out of range"):
             run(key, SINE, **{option: value})
 
 
@@ -148,5 +148,5 @@ def test_signals_that_are_flat_or_short(key):
     for y in (np.zeros(50), np.arange(2.0), np.arange(5.0), np.ones(17)):
         try:
             OPERATIONS[key].run(Data(np.arange(len(y), dtype=float), y))
-        except PlotessaError as exc:
+        except FitTheSigmaError as exc:
             assert str(exc)

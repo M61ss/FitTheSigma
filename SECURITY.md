@@ -1,7 +1,7 @@
 # Security
 
 Please report vulnerabilities privately with
-[GitHub's form](https://github.com/M61ss/Plotessa/security/advisories/new), not in a public issue. Say what you
+[GitHub's form](https://github.com/M61ss/FitTheSigma/security/advisories/new), not in a public issue. Say what you
 found and how to repeat it. This is a volunteer project: expect an answer within about two weeks. Fixes go in the latest
 version.
 

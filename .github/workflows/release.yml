@@ -48,10 +48,10 @@ jobs:
         with:
           name: package-${{ runner.os }}
           path: |
-            dist/Plotessa-*.exe
-            dist/Plotessa-*.zip
-            dist/Plotessa-*.dmg
-            dist/Plotessa-*.tar.gz
+            dist/FitTheSigma-*.exe
+            dist/FitTheSigma-*.zip
+            dist/FitTheSigma-*.dmg
+            dist/FitTheSigma-*.tar.gz
           if-no-files-found: error
 
   draft:
@@ -73,7 +73,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          test "v$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/plotessa/__init__.py)" = "$TAG"
+          test "v$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/fitthesigma/__init__.py)" = "$TAG"
           awk -v v="${TAG#v}" '/^## /{on = index($0, "[" v "]")} on && !/^## /' CHANGELOG.md > notes.md
           cd packages && sha256sum * > SHA256SUMS.txt
-          gh release create "$TAG" --draft --title "Plotessa ${TAG#v}" --notes-file ../notes.md -- *
+          gh release create "$TAG" --draft --title "FitTheSigma ${TAG#v}" --notes-file ../notes.md -- *

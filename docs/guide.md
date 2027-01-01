@@ -1,6 +1,6 @@
 # User guide
 
-Plotessa takes you from measurements to a finished figure: import data, plot them, fit a function,
+FitTheSigma takes you from measurements to a finished figure: import data, plot them, fit a function,
 export. This page follows that path, then covers analysis, scripts and every shortcut.
 
 - [Quick start](#quick-start)
@@ -187,7 +187,7 @@ tab-separated text, with point or comma. **Copy as picture** (Ctrl+Shift+C) puts
 
 ## Projects and safety
 
-A `.plotessa` project keeps tables, graphs, fits, notes and scripts in one file. It is a ZIP archive with JSON and
+A `.sigma` project keeps tables, graphs, fits, notes and scripts in one file. It is a ZIP archive with JSON and
 NumPy arrays, readable without this app. Undo goes back 100 steps.
 
 Unsaved work is copied every minute. After a crash the app offers the copy at the next start.

@@ -5,12 +5,12 @@ from pathlib import Path
 
 import numpy as np
 
-from plotessa.analysis import models
-from plotessa.analysis.matrices import MATRIX_OPERATIONS
-from plotessa.analysis.operations import OPERATIONS
-from plotessa.core.expressions import CONSTANTS
-from plotessa.io.readers import FILTERS
-from plotessa.session import Session
+from fitthesigma.analysis import models
+from fitthesigma.analysis.matrices import MATRIX_OPERATIONS
+from fitthesigma.analysis.operations import OPERATIONS
+from fitthesigma.core.expressions import CONSTANTS
+from fitthesigma.io.readers import FILTERS
+from fitthesigma.session import Session
 
 DOCS = Path(__file__).parent.parent / "docs"
 

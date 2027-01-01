@@ -3,10 +3,10 @@
 import numpy as np
 import pytest
 
-from plotessa.analysis.matrices import MATRIX_OPERATIONS, gridded, line_profile
-from plotessa.analysis.operations import Grid
-from plotessa.core.errors import PlotessaError
-from plotessa.session import Session
+from fitthesigma.analysis.matrices import MATRIX_OPERATIONS, gridded, line_profile
+from fitthesigma.analysis.operations import Grid
+from fitthesigma.core.errors import FitTheSigmaError
+from fitthesigma.session import Session
 
 
 def surface(function, rows=20, columns=30, x0=-1.0, dx=0.1, y0=2.0, dy=0.2):
@@ -87,9 +87,9 @@ def test_formula_with_position_and_other_matrices():
     assert values("z - [Dark]") == [[4, 5], [5, 6]]
     assert values("x + 10*y") == [[1, 3], [11, 13]]
     assert values("2") == [[2, 2], [2, 2]]
-    with pytest.raises(PlotessaError, match="different size"):
+    with pytest.raises(FitTheSigmaError, match="different size"):
         values("z + Small")
-    with pytest.raises(PlotessaError, match="Unknown name"):
+    with pytest.raises(FitTheSigmaError, match="Unknown name"):
         values("z + Nothing")
 
 
@@ -98,7 +98,7 @@ def test_formula_with_position_and_other_matrices():
 def test_poor_matrices_give_a_message_or_a_result(key, values):
     try:
         out = run(key, Grid(values))
-    except PlotessaError:
+    except FitTheSigmaError:
         return
     assert out.values.ndim == 2
 
@@ -129,9 +129,9 @@ def test_mean_of_each_cell():
 def test_points_that_cannot_make_a_matrix():
     t = np.arange(10.0)
     for x, y, message in ((t, t, "line"), (t, t * 0, "line"), (t[:2], t[:2], "enough"), (t * np.nan, t, "enough")):
-        with pytest.raises(PlotessaError, match=message):
+        with pytest.raises(FitTheSigmaError, match=message):
             gridded(x, y, x)
-    with pytest.raises(PlotessaError, match="out of range"):
+    with pytest.raises(FitTheSigmaError, match="out of range"):
         gridded(t, t * t, t, 1_000_000, 1_000_000)
 
 
@@ -148,7 +148,7 @@ def test_profile_messages():
     g = surface(lambda x, y: x)
     for ends, message in ((((0, 0), (0, 0)), "same place"), (((50, 50), (60, 50)), "outside"), (((0,), (1, 1)), "two points"),
                           (((0, np.nan), (1, 1)), "two points")):
-        with pytest.raises(PlotessaError, match=message):
+        with pytest.raises(FitTheSigmaError, match=message):
             line_profile(g, *ends)
 
 

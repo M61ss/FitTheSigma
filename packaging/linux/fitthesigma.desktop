@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=FitTheSigma
+Comment=Analyse data, fit curves and make figures
+Comment[it]=Analizza dati, esegui fit e crea figure
+Exec=fitthesigma %f
+Icon=fitthesigma
+Categories=Science;DataVisualization;Education;
+MimeType=application/x-fitthesigma;
+StartupWMClass=fitthesigma

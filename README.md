@@ -1,8 +1,8 @@
-<img src="src/plotessa/resources/icon.png" width="96" alt="">
+<img src="src/fitthesigma/resources/icon.png" width="96" alt="">
 
-# Plotessa
+# FitTheSigma
 
-[![Tests](https://github.com/M61ss/Plotessa/actions/workflows/tests.yml/badge.svg)](https://github.com/M61ss/Plotessa/actions/workflows/tests.yml)
+[![Tests](https://github.com/M61ss/FitTheSigma/actions/workflows/tests.yml/badge.svg)](https://github.com/M61ss/FitTheSigma/actions/workflows/tests.yml)
 
 A free desktop app for scientific data: import measurements, fit them with their uncertainties, and export figures ready
 for a paper or a lab report. For Windows, macOS and Linux.
@@ -30,7 +30,7 @@ for a paper or a lab report. For Windows, macOS and Linux.
 
 ## Install
 
-Get the file for your system from [Releases](https://github.com/M61ss/Plotessa/releases):
+Get the file for your system from [Releases](https://github.com/M61ss/FitTheSigma/releases):
 
 | System | File | Notes |
 | --- | --- | --- |
@@ -38,14 +38,14 @@ Get the file for your system from [Releases](https://github.com/M61ss/Plotessa/r
 | macOS | `…-macos-….dmg` | Drag the app to Applications. It is not signed: the first time, allow it in *System Settings > Privacy & Security* |
 | Linux | `…-linux-….tar.gz` | Extract it and run `./install.sh`. It installs for your user only |
 
-To try it without installing: on Windows extract `…-windows-portable.zip` and open `Plotessa.exe`; on Linux open
-`Plotessa` in the extracted folder; on macOS open the app from the disk image.
+To try it without installing: on Windows extract `…-windows-portable.zip` and open `FitTheSigma.exe`; on Linux open
+`FitTheSigma` in the extracted folder; on macOS open the app from the disk image.
 
 Or, with Python 3.11 or later:
 
 ```sh
-pip install git+https://github.com/M61ss/Plotessa.git
-plotessa
+pip install git+https://github.com/M61ss/FitTheSigma.git
+fitthesigma
 ```
 
 ## Learn
@@ -61,5 +61,5 @@ start, how the code is organised, and how to add a function, a format or a langu
 
 [MIT](LICENSE). The packages include other software listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Plotessa is an independent project. Excel, MATLAB, Igor Pro and the other products named here are trademarks of their
+FitTheSigma is an independent project. Excel, MATLAB, Igor Pro and the other products named here are trademarks of their
 owners, who have no part in it: they are named only to say which files can be opened.

@@ -10,14 +10,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-os.environ["PLOTESSA_CONFIG_DIR"] = tempfile.mkdtemp()  # not the preferences of the installed app
+os.environ["FITTHESIGMA_CONFIG_DIR"] = tempfile.mkdtemp()  # not the preferences of the installed app
 os.environ["QT_SCALE_FACTOR"] = "2"  # sharp on high-resolution screens
 
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from plotessa.app import Application  # noqa: E402
-from plotessa.ui.settings import Settings  # noqa: E402
+from fitthesigma.app import Application  # noqa: E402
+from fitthesigma.ui.settings import Settings  # noqa: E402
 
 SHOTS = [("pendulum", 0, "light", "fit_panel"), ("spectrum", 2, "dark", "fit_panel"),
          ("diffraction", 3, "dark", "properties")]

@@ -3,11 +3,11 @@ import math
 import numpy as np
 import pytest
 
-from plotessa.core.errors import PlotessaError
-from plotessa.core.expressions import ExpressionError, parse, propagate, rename_in_formula
-from plotessa.core.model import Column, Graph, Panel, Table, Trace, Uncertainty
-from plotessa.core.numbers import format_measure, parse_number
-from plotessa.core.project import Project
+from fitthesigma.core.errors import FitTheSigmaError
+from fitthesigma.core.expressions import ExpressionError, parse, propagate, rename_in_formula
+from fitthesigma.core.model import Column, Graph, Panel, Table, Trace, Uncertainty
+from fitthesigma.core.numbers import format_measure, parse_number
+from fitthesigma.core.project import Project
 
 
 def table(**columns):
@@ -119,7 +119,7 @@ class TestTable:
         t.rename_column(t.column("x"), "time")
         t.recalculate()
         assert t.column("y").values.tolist() == [2]
-        with pytest.raises(PlotessaError):
+        with pytest.raises(FitTheSigmaError):
             t.rename_column(t.column("y"), "time")
 
     def test_short_columns_are_padded(self):
@@ -188,19 +188,19 @@ class TestProject:
     def test_save_and_load(self, tmp_path):
         p = self.make()
         path = p.save(tmp_path / "lab")
-        assert path.suffix == ".plotessa" and not p.dirty
+        assert path.suffix == ".sigma" and not p.dirty
         q = Project()
         q.load(path)
         assert q.tables[0].column("x").values[:2].tolist() == [1, 2]
         assert q.tables[0].column("n").values.tolist() == ["a", "è", ""]
         assert q.graphs[0].panels[0].traces[0].table == p.tables[0].id
-        assert [f.name for f in tmp_path.iterdir()] == ["lab.plotessa"]
+        assert [f.name for f in tmp_path.iterdir()] == ["lab.sigma"]
 
     def test_bad_files_are_explained_and_leave_the_project_alone(self, tmp_path):
         p = self.make()
-        bad = tmp_path / "bad.plotessa"
+        bad = tmp_path / "bad.sigma"
         bad.write_bytes(b"nonsense")
-        for path in (bad, tmp_path / "missing.plotessa"):
-            with pytest.raises(PlotessaError):
+        for path in (bad, tmp_path / "missing.sigma"):
+            with pytest.raises(FitTheSigmaError):
                 p.load(path)
         assert len(p.tables) == 1

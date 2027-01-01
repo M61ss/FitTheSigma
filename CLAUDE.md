@@ -1,4 +1,4 @@
-# Plotessa: notes for coding agents
+# FitTheSigma: notes for coding agents
 
 Open-source desktop app for data analysis and figures (Python, PySide6). Read `docs/status.md` for where the work stands,
 `docs/architecture.md` for how it is built, `CONTRIBUTING.md` for recipes and rules.
@@ -11,7 +11,7 @@ On Windows the environment is `.venv/Scripts/`, elsewhere `.venv/bin/`.
 python -m pytest -q -n 4                         # everything, about 10 s
 python -m pytest -q tests/test_ui.py -k fit      # part of it
 ruff check src tests packaging docs
-python -m plotessa                         # run the app
+python -m fitthesigma                         # run the app
 python docs/make_screenshots.py                  # redo the pictures in docs/images, without showing windows
 python packaging/build.py                        # stand-alone app plus self-test, about 1.5 min
 ```
@@ -20,7 +20,7 @@ python packaging/build.py                        # stand-alone app plus self-tes
 
 - The interface changes the project only through `Session` methods decorated with `@command`. Pass names, not ids.
 - Arrays in the model are read-only. Replace them; never write into them.
-- `core/`, `analysis/`, `io/` do not import Qt or `tr`. They raise `PlotessaError` in plain English.
+- `core/`, `analysis/`, `io/` do not import Qt or `tr`. They raise `FitTheSigmaError` in plain English.
 - Every new text needs an entry in `locales/it.py`, or `tests/test_i18n.py` fails. Templates use `{name}`; specific ones
   go before general ones.
 - Formulas come from files that may be hostile: extend the whitelist in `core/expressions.py` with care, never use `eval`

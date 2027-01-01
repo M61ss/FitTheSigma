@@ -1,6 +1,6 @@
 # Third-party software
 
-Plotessa is released under the MIT licence (see `LICENSE`). The packages to download also contain the following software, each
+FitTheSigma is released under the MIT licence (see `LICENSE`). The packages to download also contain the following software, each
 under its own licence. The texts are in the `licenses` folder inside the app (*Help > About > Licences* opens it); those that
 the components do not ship themselves are in [packaging/licenses](packaging/licenses).
 
@@ -29,10 +29,10 @@ These contain in turn the work of others:
 
 **LGPL components.** Qt, PySide6, Shiboken6 and igor2 are not modified. The first three are separate shared libraries inside the
 app folder and can be replaced with compatible versions. To use a modified igor2, rebuild the app: its complete source and the
-recipe (`packaging/`) are public. The licence of Plotessa puts no limit on modifying these libraries or on reverse engineering
+recipe (`packaging/`) are public. The licence of FitTheSigma puts no limit on modifying these libraries or on reverse engineering
 to debug such changes.
 
 The colour maps viridis, magma and cividis are public research work, re-sampled.
 
-Plotessa is an independent project. Excel, MATLAB, Igor Pro and the other products named in it are trademarks of their owners,
+FitTheSigma is an independent project. Excel, MATLAB, Igor Pro and the other products named in it are trademarks of their owners,
 who neither take part in it nor endorse it: they are named only to describe which files can be opened.

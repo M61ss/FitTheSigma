@@ -3,8 +3,8 @@ import math
 import numpy as np
 import pytest
 
-from plotessa.core.errors import PlotessaError
-from plotessa.core.model import (
+from fitthesigma.core.errors import FitTheSigmaError
+from fitthesigma.core.model import (
     Annotation,
     Axis,
     Column,
@@ -18,13 +18,13 @@ from plotessa.core.model import (
     Uncertainty,
     frozen,
 )
-from plotessa.core.project import Project
-from plotessa.plotting import markup
-from plotessa.plotting.export import export, render
-from plotessa.plotting.figure import Figure
-from plotessa.plotting.source import Source
-from plotessa.plotting.ticks import Scale, automatic_limits, make_scale, ticks
-from plotessa.session import Session
+from fitthesigma.core.project import Project
+from fitthesigma.plotting import markup
+from fitthesigma.plotting.export import export, render
+from fitthesigma.plotting.figure import Figure
+from fitthesigma.plotting.source import Source
+from fitthesigma.plotting.ticks import Scale, automatic_limits, make_scale, ticks
+from fitthesigma.session import Session
 
 
 @pytest.fixture
@@ -193,11 +193,11 @@ class TestExport:
         assert (image.width(), image.height()) == (300, 600)
 
     def test_problems_are_explained(self, project, tmp_path):
-        with pytest.raises(PlotessaError):
+        with pytest.raises(FitTheSigmaError):
             export(Graph("G"), Source(project), tmp_path / "a.doc")
-        with pytest.raises(PlotessaError):
+        with pytest.raises(FitTheSigmaError):
             export(Graph("G"), Source(project), tmp_path / "missing" / "a.pdf")
-        with pytest.raises(PlotessaError):
+        with pytest.raises(FitTheSigmaError):
             render(Graph("G"), Source(project), 100_000)
 
 
@@ -210,7 +210,7 @@ def test_automatic_label_for_several_curves():
     sp = Session()
     sp.new_table("T", {"t (s)": [1, 2], "V 300 K (V)": [1, 2], "V 350 K (V)": [2, 3], "I (A)": [1, 1], "U (V)": [1, 1]})
     names = [c.id for c in sp.project.tables[0].columns]
-    from plotessa.core.model import Trace
+    from fitthesigma.core.model import Trace
 
     def label(*columns):
         return sp.source.axis_label([Trace(table=sp.project.tables[0].id, x=names[0], y=names[i]) for i in columns], "y")
@@ -351,7 +351,7 @@ class TestNames:
         assert g.plot.height() > 0.4 * graph.height * 72 / 25.4 * 20
 
     def test_text_cannot_be_y_and_missing_columns_draw_nothing(self, sp):
-        with pytest.raises(PlotessaError, match="contains text"):
+        with pytest.raises(FitTheSigmaError, match="contains text"):
             sp.plot("S", "v", "who")
         g = sp.plot("S", "who", ["v", "w"], "box")
         sp.delete_columns("S", ["who"])
