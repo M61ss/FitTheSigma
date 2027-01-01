@@ -2,7 +2,7 @@
 
 Notable changes for people who use the app. Versions follow [semantic versioning](https://semver.org).
 
-## [0.1.0]
+## [0.1.0] - 2027-01-01
 
 First version.
 

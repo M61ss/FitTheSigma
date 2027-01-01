@@ -1,6 +1,6 @@
 # Project status
 
-Updated on 31 December 2026. Version 0.1.0, not published yet.
+Updated on 1 January 2027. Version 0.1.0 is the first one published.
 
 **The app is complete for a first version**: it starts, installs on Windows, and has a guide and tests. To understand the code
 start from [architecture.md](architecture.md); for the commands, from [CLAUDE.md](../CLAUDE.md) or
@@ -27,12 +27,11 @@ fits, figures for reports).
 
 - The app used by a person on macOS and Linux.
 
-## To publish
+## To publish a version
 
-1. Tag `v0.1.0` (the same as `__version__`): it prepares a draft release with packages and checksums. Publishing it is a manual
-   step.
-2. In *Settings > Security* of the repository, enable *Private vulnerability reporting*, mentioned in `SECURITY.md`.
-3. The repository is private: the links in the app and in the README work for others only once it is public.
+1. Update `__version__` in `src/plotessa/__init__.py` and `CHANGELOG.md`, and merge.
+2. Push the tag `vX.Y.Z`, the same as `__version__`: it prepares a draft release with packages and checksums.
+3. Check the draft and publish it by hand.
 
 The packages are not signed: Windows and macOS show a warning. Signing needs paid certificates.
 
