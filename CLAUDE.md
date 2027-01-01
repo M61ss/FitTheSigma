@@ -19,10 +19,11 @@ python packaging/build.py                        # stand-alone app plus self-tes
 ## Rules that are easy to break
 
 - The interface changes the project only through `Session` methods decorated with `@command`. Pass names, not ids.
+- Rows can arrive while a person works (`ui/recorder.py`): a refresh must not disturb what is being typed or selected.
 - Arrays in the model are read-only. Replace them; never write into them.
 - `core/`, `analysis/`, `io/` do not import Qt or `tr`. They raise `FitTheSigmaError` in plain English.
-- Every new text needs an entry in `locales/it.py`, or `tests/test_i18n.py` fails. Templates use `{name}`; specific ones
-  go before general ones.
+- Every new text needs an entry in every file of `locales/` (de, es, fr, it), or `tests/test_i18n.py` fails. Templates use
+  `{name}`; specific ones go before general ones.
 - Formulas come from files that may be hostile: extend the whitelist in `core/expressions.py` with care, never use `eval`
   on raw text, never enable pickle.
 - `log` stays refused in formulas (ambiguous); write `ln` or `log10`.

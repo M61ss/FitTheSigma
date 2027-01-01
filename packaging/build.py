@@ -60,7 +60,8 @@ def check_contents() -> None:
     wrong = [n for n in libraries if re.match(r"(lib)?(readline|gdbm|gtk|gdk|glib|gio|gcrypt|systemd|mount|opengl32sw)", n)]
     missing = [n for n in ("LGPL-3.0.txt", "GPL-3.0.txt", "QT_NOTICES.txt", "HDF5.txt", "PYTHON_INCORPORATED.rst",
                            "python/LICENSE.txt", "numpy/LICENSE.txt", "scipy/LICENSE.txt", "pillow/LICENSE", "igor2/LICENSE",
-                           "contourpy/LICENSE", "h5py/LICENSE", "openpyxl/LICENCE.rst", "pyinstaller/COPYING.txt")
+                           "contourpy/LICENSE", "h5py/LICENSE", "openpyxl/LICENCE.rst", "pyvisa/LICENSE",
+                           "pyvisa-py/LICENSE", "typing_extensions/LICENSE", "pyserial.txt", "pyinstaller/COPYING.txt")
                if not any(f.endswith(f"licenses/{n}") for f in files)]
     if wrong or missing:
         raise SystemExit(f"Not to be distributed like this. Libraries to leave out: {wrong}. Licences missing: {missing}")

@@ -17,6 +17,10 @@ the components do not ship themselves are in [packaging/licenses](packaging/lice
 | openpyxl, et_xmlfile | MIT | <https://foss.heptapod.net/openpyxl/openpyxl> |
 | contourpy | BSD 3-Clause | <https://github.com/contourpy/contourpy> |
 | Pillow | MIT-CMU | <https://github.com/python-pillow/Pillow> |
+| pySerial | BSD 3-Clause | <https://github.com/pyserial/pyserial> |
+| PyVISA | MIT | <https://github.com/pyvisa/pyvisa> |
+| PyVISA-py | MIT | <https://github.com/pyvisa/pyvisa-py> |
+| typing_extensions | PSF License 2.0 | <https://github.com/python/typing_extensions> |
 | PyInstaller bootloader | GPL 2.0 or later, with an exception for packaged apps | <https://github.com/pyinstaller/pyinstaller> |
 
 These contain in turn the work of others:

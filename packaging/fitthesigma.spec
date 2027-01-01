@@ -20,7 +20,7 @@ SCIPY = collect_submodules("scipy", filter=lambda name: ".tests" not in name and
 
 
 BUNDLED = ("PySide6-Essentials", "shiboken6", "numpy", "scipy", "h5py", "openpyxl", "et_xmlfile", "igor2", "contourpy",
-           "pillow", "pyinstaller")
+           "pillow", "pyvisa", "pyvisa-py", "typing_extensions", "pyinstaller")  # pyserial ships none: see packaging/licenses
 
 # Linux: of the libraries of the system only these go in, all under permissive licences. The others (GTK, GLib, systemd...)
 # are on every desktop, and many of them have licences with duties that this app does not want to take on.
@@ -69,8 +69,10 @@ a = Analysis(
     [str(ROOT / "packaging" / "launch.py")],
     pathex=[str(ROOT / "src")],
     datas=[(str(ROOT / "src" / "fitthesigma" / "resources"), "fitthesigma/resources"),
-           (str(ROOT / "LICENSE"), "."), (str(ROOT / "THIRD_PARTY_NOTICES.md"), "."), *copy_metadata("igor2"), *licences()],
-    hiddenimports=[*collect_submodules("fitthesigma"), *collect_submodules("igor2"), *SCIPY, *FOR_SCRIPTS],
+           (str(ROOT / "LICENSE"), "."), (str(ROOT / "THIRD_PARTY_NOTICES.md"), "."), *copy_metadata("igor2"),
+           *copy_metadata("pyvisa"), *copy_metadata("pyvisa-py"), *licences()],
+    hiddenimports=[*collect_submodules("fitthesigma"), *collect_submodules("igor2"), *collect_submodules("pyvisa_py"),
+                   *collect_submodules("serial", filter=lambda name: ".urlhandler" in name or ".tools" in name), *SCIPY, *FOR_SCRIPTS],
     excludes=["tkinter", "matplotlib", "pytest", "_pytest", "IPython", "pandas", "PySide6.QtNetwork", "PySide6.QtQml",
               "PySide6.QtQuick", "scipy.conftest", "setuptools", "pkg_resources",
               "readline"],  # GNU readline is under the GPL: with it inside, the whole app would have to be

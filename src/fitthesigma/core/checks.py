@@ -10,7 +10,7 @@ import math
 
 import numpy as np
 
-from fitthesigma.core.model import Annotation, Axis, Column, Fit, Graph, Matrix, Panel, Table, Trace
+from fitthesigma.core.model import Annotation, Axis, Column, Cursor, Fit, Graph, Matrix, Panel, Table, Trace
 
 RANGES = {
     Graph: {"width": (10, 2000), "height": (10, 2000), "font_size": (2, 100), "axis_width": (0, 50), "rows": (1, 200),
@@ -21,8 +21,9 @@ RANGES = {
     Annotation: {"size": (0, 500), "x": (-1e300, 1e300), "y": (-1e300, 1e300), "arrow_x": (-1e300, 1e300),
                  "arrow_y": (-1e300, 1e300)},
     Axis: {"min": (-1e300, 1e300), "max": (-1e300, 1e300)},
-    Panel: {"legend_x": (-1e6, 1e6), "legend_y": (-1e6, 1e6)},
+    Panel: {"legend_x": (-1e6, 1e6), "legend_y": (-1e6, 1e6), "azimuth": (-1e6, 1e6), "elevation": (-90, 90)},
     Column: {"decimals": (-1, 30)},
+    Cursor: {"row": (-1, 1e15), "x": (-1e300, 1e300)},
     Matrix: {"x0": (-1e300, 1e300), "dx": (-1e300, 1e300), "y0": (-1e300, 1e300), "dy": (-1e300, 1e300)},
     Fit: {"x_origin": (-1e300, 1e300)},
 }
@@ -58,6 +59,9 @@ def damaged(item) -> str:
     elif isinstance(item, Graph):
         if not item.panels or any(not (0 <= p.row < item.rows and 0 <= p.column < item.columns) for p in item.panels):
             return "panels"
+        if len({c.letter for c in item.cursors} & {"A", "B"}) != len(item.cursors):
+            return "cursors"
+        parts += item.cursors
         for p in item.panels:
             parts += [p, p.x, p.left, p.right, *p.traces, *p.annotations]
     elif isinstance(item, Fit):

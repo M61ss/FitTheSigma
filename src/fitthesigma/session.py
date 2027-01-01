@@ -28,6 +28,7 @@ from fitthesigma.core.model import (
     Annotation,
     Axis,
     Column,
+    Cursor,
     Fit,
     FitParameter,
     Graph,
@@ -44,6 +45,7 @@ from fitthesigma.core.model import (
 )
 from fitthesigma.core.project import Project
 from fitthesigma.io import readers, writers
+from fitthesigma.io.instruments import Instrument
 from fitthesigma.plotting.export import export
 from fitthesigma.plotting.source import Source
 
@@ -254,7 +256,7 @@ class Session:
 
     @staticmethod
     def _assign(target, values: dict, allowed: Iterable[str] | None = None) -> None:
-        names = {f.name for f in fields(target)} - {"id", "values", "columns", "panels", "traces", "annotations"}
+        names = {f.name for f in fields(target)} - {"id", "values", "columns", "panels", "traces", "annotations", "cursors"}
         for key, value in values.items():
             if key not in names or (allowed is not None and key not in allowed):
                 raise FitTheSigmaError(f"Unknown property: {key}")
@@ -523,6 +525,32 @@ class Session:
                 new[row : row + len(texts)] = [np.nan if n is None else n for n in numbers]
             c.values = frozen(new)
 
+    def append(self, table: str, values: dict) -> None:
+        """Add rows at the end of a table, as an instrument measures them: ``sp.append("Run", {"t": 1.5, "V": 0.2})``.
+
+        It is not an undo step, and undoing something else does not take the new rows away.
+        """
+        t = self._table(table)
+        new = {}
+        for name, v in values.items():
+            c = t.column(name)
+            if c.formula:
+                raise FitTheSigmaError(f'Column "{c.name}" is calculated by a formula. Remove the formula to edit it.')
+            new[c.id] = self._values(v)
+            if new[c.id].dtype.kind != "f":
+                raise FitTheSigmaError("Only numbers can be added while measuring")
+        if new:
+            self.project.extend(t, new)
+
+    @staticmethod
+    def instrument(address: str, baud: int = 9600, ending: str = "\n", timeout: float = 2.0) -> Instrument:
+        """Talk to an instrument in lines of text: ``with sp.instrument("COM3") as dmm: print(dmm.ask("MEAS:VOLT?"))``.
+
+        The address is a serial port or a VISA address, such as "TCPIP::192.168.1.5::INSTR". ``read()`` and ``ask()``
+        return None if nothing arrives within ``timeout`` seconds.
+        """
+        return Instrument(address, baud, ending, timeout)
+
     @command("Insert rows")
     def insert_rows(self, table: str, row: int, count: int = 1) -> None:
         t = self._table(table)
@@ -714,17 +742,42 @@ class Session:
                                   color="c1" if alone else self._next_color(p), in_legend=not alone, **look))
         return g.name
 
+    @command("Change x")
+    def against(self, graph: str, table: str, x: str | None, panel: int = 0) -> None:
+        """Draw the curves of a table against another of its columns (None: row number).
+
+        Their fits were made with the old x: they are hidden, not deleted.
+        """
+        g, t = self._graph(graph), self._table(table)
+        column, p = t.column(x) if x else None, self._panel(g, panel)
+        panels = g.x_group(p)
+        curves = [c for q in panels for c in q.traces if c.kind == "xy" and c.table == t.id]
+        if not curves:
+            raise FitTheSigmaError(f'This panel has no curve of table "{t.name}"')
+        new = column.id if column else ""
+        drawn = {c.y for c in curves if c.x != new}
+        old = {f.id for f in self.project.fits if f.table == t.id and f.y in drawn and f.x != new}
+        for c in curves:
+            c.x = new
+        for q in panels:
+            for c in q.traces:
+                if c.kind in ("fit", "residuals") and c.fit in old:
+                    c.visible = False
+            q.x.label, q.x.min, q.x.max = "", None, None  # they were those of the old quantity
+
     def _new_graph(self, name: str) -> Graph:
         g = Graph(self.project.unique_name(f"{self.translate('Graph')} {name}"))
         self.project.graphs.append(g)
         return g
 
     @command("Plot matrix")
-    def plot_matrix(self, matrix: str, contours: int = 0, image: bool = True, colormap: str = "viridis") -> str:
+    def plot_matrix(self, matrix: str, contours: int = 0, image: bool = True, colormap: str = "viridis",
+                    surface: bool = False) -> str:
+        """Draw a matrix as an image, as contour lines, or as a surface in space."""
         m = self.project.by_name("matrices", matrix)
         g = self._new_graph(m.name)
         trace = Trace(kind="image", matrix=m.id, colormap=colormap, marker="none")
-        self._assign(trace, {"contours": contours, "show_image": image})
+        self._assign(trace, {"contours": contours, "show_image": image, "surface": surface, "line": "solid" if surface else "none"})
         g.panels[0].traces.append(trace)
         return g.name
 
@@ -833,12 +886,35 @@ class Session:
             target.max = target.max if target.max is None or target.max > 0 else None
 
     def view(self, graph: str, panel: int = 0, x: tuple | None = None, left: tuple | None = None,
-             right: tuple | None = None) -> None:
-        """Zoom: set visible ranges without adding an undo step. (None, None) is automatic."""
+             right: tuple | None = None, turn: tuple[float, float] | None = None) -> None:
+        """Zoom: set visible ranges without adding an undo step. (None, None) is automatic.
+
+        ``turn`` is the azimuth and elevation, in degrees, from which a surface is seen.
+        """
         p = self._panel(self._graph(graph), panel)
         for axis, limits in ((p.x, x), (p.left, left), (p.right, right)):
             if limits is not None:
                 axis.min, axis.max = (None if v is None else float(v) for v in limits)
+        if turn is not None:
+            p.azimuth, p.elevation = (float(turn[0]) + 180) % 360 - 180, min(max(float(turn[1]), -90.0), 90.0)
+        self.project.dirty = True
+
+    def cursor(self, graph: str, letter: str = "A", trace: int | None = 0, x: float = 0.0, row: int = -1, panel: int = 0) -> None:
+        """Put cursor "A" or "B" on a trace, without adding an undo step. ``trace=None`` takes it away.
+
+        It stands at ``x``, or on a row of the data if ``row`` is given.
+        """
+        g = self._graph(graph)
+        if letter not in ("A", "B"):
+            raise FitTheSigmaError("Cursors are called A and B")
+        others = [c for c in g.cursors if c.letter != letter]
+        if trace is not None:
+            target = self._trace(graph, trace, panel)
+            place = self.source.stand(target, float(x), int(row))
+            if place is None:
+                raise FitTheSigmaError("Cursors need a curve or points to stand on")
+            others.append(Cursor(letter, target.id, *place))
+        g.cursors = sorted(others, key=lambda c: c.letter)
         self.project.dirty = True
 
     @command("Graph settings")
@@ -851,9 +927,9 @@ class Session:
 
     @command("Panel settings")
     def panel(self, graph: str, panel: int = 0, **settings) -> None:
-        """Set title, letter, legend, legend_frame, legend_x or legend_y."""
+        """Set title, letter, legend, legend_frame, legend_x or legend_y; for surfaces, azimuth and elevation in degrees."""
         self._assign(self._panel(self._graph(graph), panel), settings,
-                     ("title", "letter", "legend", "legend_frame", "legend_x", "legend_y"))
+                     ("title", "letter", "legend", "legend_frame", "legend_x", "legend_y", "azimuth", "elevation"))
 
     @command("Panel layout")
     def layout(self, graph: str, rows: int, columns: int) -> None:
@@ -1153,15 +1229,58 @@ class Session:
                     cy.measured_in, None if sigma is None else sigma[keep], None if c2 is None else c2.values[keep],
                     c2.name if c2 else "")
 
+    def grouped_data(self, table: str, x: str | None, y: str | Sequence[str]) -> Data:
+        """Values with the group of each: named in column ``x``, or one group for each column of ``y``."""
+        t = self._table(table)
+        columns = [t.column(name) for name in ([y] if isinstance(y, str) else y)]
+        if not columns:
+            raise FitTheSigmaError("Choose at least one column")
+        for c in columns:
+            if c.is_text:
+                raise FitTheSigmaError(f'Column "{c.name}" contains text')
+        if x is None:
+            kept = [c.values[t.included() & np.isfinite(c.values)] for c in columns]
+            units = {c.measured_in for c in columns}
+            return Data(np.repeat(np.arange(len(kept), dtype=float), [len(v) for v in kept]), np.concatenate(kept), "", columns[0].name, "",
+                        units.pop() if len(units) == 1 else "", groups=np.repeat(np.arange(len(kept)), [len(v) for v in kept]),
+                        group_names=tuple(c.name for c in columns))
+        if len(columns) > 1:
+            raise FitTheSigmaError("With a column of groups, choose one column of values")
+        value, by = columns[0], t.column(x)
+        keep = t.included() & np.isfinite(value.values)
+        if by.is_text:
+            labels = np.array([str(v).strip() for v in by.values], object)
+            keep &= labels != ""
+            names = list(dict.fromkeys(labels[keep]))
+            place = {name: i for i, name in enumerate(names)}
+            codes = np.array([place[v] for v in labels[keep]], int)
+        else:
+            keep &= np.isfinite(by.values)
+            levels, codes = np.unique(by.values[keep], return_inverse=True)
+            names = [f"{v:g}" if by.display == "number" else times.write(float(v), by.display) for v in levels]
+        return Data(codes.astype(float), value.values[keep], by.name, value.name, "", value.measured_in, groups=codes, group_names=tuple(names))
+
     @command("Analysis")
-    def analyze(self, operation: str, table: str, x: str | None, y: str, second: str | None = None,
+    def analyze(self, operation: str, table: str, x: str | None, y: str | Sequence[str], second: str | None = None,
                 name: str | None = None, plot: bool = False, x_min: float | None = None, x_max: float | None = None,
                 **options) -> Output:
-        """Run an operation ("smooth", "fft", "peaks", ...). Columns go to a new table, images to a new matrix."""
+        """Run an operation ("smooth", "fft", "peaks", ...). Columns go to a new table, images to a new matrix.
+
+        "anova" compares groups: ``x`` is the column with the group of each value, or None if ``y`` is a
+        list of columns, one for each group.
+        """
         op = OPERATIONS.get(operation)
         if op is None:
             raise FitTheSigmaError(f"Unknown operation: {operation}")
-        out = op.run(self.input_data(table, x, y, second, x_min, x_max), **options)
+        if op.needs_groups:
+            if x_min is not None or x_max is not None:
+                raise FitTheSigmaError("Groups have no range of x")
+            out = op.run(self.grouped_data(table, x, y), **options)
+            y = y if isinstance(y, str) else ", ".join(y[:3]) + ("…" if len(y) > 3 else "")
+        elif isinstance(y, str):
+            out = op.run(self.input_data(table, x, y, second, x_min, x_max), **options)
+        else:
+            raise FitTheSigmaError(f'"{op.label}" works on one column at a time')
         source = self._table(table)
         if out.matrix:
             for key in ("x_label", "y_label", "z_label"):
@@ -1174,7 +1293,10 @@ class Session:
             title = name or f"{self.translate(op.label)} {y}"
             result = Table(self.project.unique_name(title))
             for label, unit, values in out.columns:
-                like = next((c for n, c in ((x, x and source.column(x)), (y, source.column(y))) if n == label and c.display != "number"), None)
+                if values.dtype == object:  # names
+                    result.columns.append(Column(result.unique_column_name(self.translate(label)), frozen(values)))
+                    continue
+                like = next((c for n, c in ((n, source.column(n)) for n in (x, y) if n and not op.needs_groups) if n == label and c.display != "number"), None)
                 values = np.array(values, float) + (like.origin if like and like.name == x else 0)
                 result.columns.append(Column(result.unique_column_name(self.translate(label)), frozen(values),
                                              "" if like else unit, display=like.display if like else "number"))

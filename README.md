@@ -20,11 +20,14 @@ for a paper or a lab report. For Windows, macOS and Linux.
   what is exported.
 - **Your files.** Text with any separator, decimal comma or dates, Excel, HDF5, MATLAB, NumPy, images, and Igor Pro waves and
   experiments.
-- **Analysis.** Smoothing, filters, spectra, peaks, baselines, histograms, box plots, statistical tests. Cursors measure on the
-  graph; images can be levelled, filtered and cut along any line.
+- **Your instruments.** Anything that sends lines of text over a serial port, USB, GPIB or the network fills a table and a graph
+  while it measures.
+- **Analysis.** Smoothing, filters, spectra, peaks, baselines, histograms, box plots, statistical tests, ANOVA. Cursors measure on
+  the graph; images can be levelled, filtered, cut along any line and seen as surfaces in space.
 - **Every click is a script.** The console writes the Python line of each action. Save the history and run it on the next
   data set.
 - **Fast.** A graph of a million points redraws in a fraction of a second.
+- **Your language.** English, French, German, Italian and Spanish.
 
 ![The spectrum example in the dark theme: several peaks fitted on a background](docs/images/spectrum.png)
 

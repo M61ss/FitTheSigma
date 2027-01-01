@@ -26,6 +26,7 @@ from fitthesigma.core.model import (
     Script,
     Table,
     from_dict,
+    frozen,
     to_dict,
     unique_name,
 )
@@ -163,10 +164,57 @@ class Project:
         if self._depth or not source:
             return
         label, state = source.pop()
+        cursors = {g.id: g.cursors for g in self.graphs}
         target.append((label, self.snapshot()))
         self.restore(state)
+        for graph in self.graphs:  # moving a cursor is not a step, so no step moves it back
+            graph.cursors = cursors.get(graph.id, graph.cursors)
+        self._recalculate()  # the state may have received rows since it was stored
         self.dirty = True
         self.notify()
+
+    # data that arrive by themselves
+
+    @property
+    def busy(self) -> bool:
+        """True in the middle of a command."""
+        return self._depth > 0
+
+    def extend(self, table: Table, new: dict[str, np.ndarray]) -> None:
+        """Add rows at the end of a table, without an undo step. ``new`` maps ids of columns to values.
+
+        The states that undo and redo go back to receive them too: undoing a change of colour must not
+        throw away what an instrument measured in the meantime.
+        """
+        states = [] if self._depth else [t for _, state in (*self._undo, *self._redo) for t in state.get("tables", ())
+                                         if t["id"] == table.id]
+        made: dict[tuple, tuple] = {}  # the states share their arrays: so will the longer ones
+        count = max(len(v) for v in new.values())
+
+        def longer(key: str, old: np.ndarray, rows: int) -> np.ndarray:
+            place = id(old), key, rows
+            if place not in made:
+                text = old.dtype.kind in "OU"
+                out = np.full(rows + count, "" if text else np.nan, dtype=object if text else float)
+                out[: len(old)] = old
+                if key in new:
+                    out[rows : rows + len(new[key])] = [f"{v:g}" for v in new[key]] if text else new[key]
+                made[place] = frozen(out), old  # the old one is kept, so that its id is not used again
+            return made[place][0]
+
+        rows = table.rows
+        for c in table.columns:
+            if not c.formula:
+                c.values = longer(c.id, c.values, rows)
+        for t in states:
+            rows = max((len(c["values"]) for c in t["columns"]), default=0)
+            for c in t["columns"]:
+                if not c["formula"]:
+                    c["values"] = longer(c["id"], c["values"], rows)
+        if not self._depth:
+            self._recalculate()
+            self.dirty = True
+            self.notify()
 
     # files
 

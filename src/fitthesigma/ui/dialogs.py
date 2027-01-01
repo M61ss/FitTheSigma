@@ -42,7 +42,7 @@ from fitthesigma.io import readers
 from fitthesigma.plotting import markup
 from fitthesigma.ui import theme
 from fitthesigma.ui.context import Context
-from fitthesigma.ui.widgets import Check, Choice, NumberEdit, button, label
+from fitthesigma.ui.widgets import Check, Choice, NumberEdit, add_checkable, button, checked_items, label
 
 STYLE_NAMES = (("points", "Points"), ("line", "Line"), ("both", "Points and line"), ("bars", "Bars"), ("step", "Steps"),
                ("stems", "Stems"), ("box", "Box plot"))
@@ -229,19 +229,6 @@ def numeric_columns(ctx: Context, table: str | None) -> list[Column]:
     return [c for c in ctx.project.by_name("tables", table).columns if not c.is_text] if table else []
 
 
-def _checkable(box: QListWidget, text: str, value: str, on: bool) -> None:
-    item = QListWidgetItem(text)
-    item.setData(Qt.ItemDataRole.UserRole, value)
-    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-    item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
-    box.addItem(item)
-
-
-def _checked(box: QListWidget) -> list[str]:
-    items = [box.item(i) for i in range(box.count())]
-    return [i.data(Qt.ItemDataRole.UserRole) for i in items if i.checkState() == Qt.CheckState.Checked]
-
-
 class PlotDialog(Dialog):
     """Choose table, x, one or more y, and the look."""
 
@@ -299,11 +286,11 @@ class PlotDialog(Dialog):
         self.y.clear()
         for c in columns:
             if c.name != self.x.currentData():
-                _checkable(self.y, c.label, c.name, c.name in ticked)
+                add_checkable(self.y, c.label, c.name, c.name in ticked)
         self._check()
 
     def chosen(self) -> list[str]:
-        return _checked(self.y)
+        return checked_items(self.y)
 
     def _check(self) -> None:
         self.ok.setEnabled(bool(self.chosen()))
@@ -384,7 +371,7 @@ class FitManyDialog(Dialog):
             w.setAccessibleName(name)
         self.y.itemChanged.connect(self._check)
         for name in self.model.parameters:
-            _checkable(self.shared, markup.plain(markup.escape(name)), name, False)
+            add_checkable(self.shared, markup.plain(markup.escape(name)), name, False)
         self.draw, self.summary = Check(tr("Draw the curves"), True), Check(tr("Make a table with the parameters"), True)
         self.form.addRow(tr("Function"), label(f"{tr(self.model.label)}:  y = {markup.plain(self.model.formula)}", wrap=False))
         self.form.addRow(tr("Table"), self.table)
@@ -410,14 +397,14 @@ class FitManyDialog(Dialog):
         self.y.clear()
         for c in self.columns:
             if c.name != self.x.currentData():
-                _checkable(self.y, c.label, c.name, c.id not in sources)
+                add_checkable(self.y, c.label, c.name, c.id not in sources)
         self._check()
 
     def _check(self) -> None:
-        self.ok.setEnabled(bool(_checked(self.y)))
+        self.ok.setEnabled(bool(checked_items(self.y)))
 
     def accept(self):
-        graph = self.ctx.do(self._run, _checked(self.y), _checked(self.shared))
+        graph = self.ctx.do(self._run, checked_items(self.y), checked_items(self.shared))
         if graph is not None:
             for section, name in (("tables", f"{tr('Parameters')}, {self.table.currentData()}"), ("graphs", graph)):
                 if item := next((i for i in getattr(self.ctx.project, section) if i.name == name), None):
@@ -755,7 +742,7 @@ class AboutDialog(Dialog):
         self.insert(label(APP_NAME, "title"))
         self.insert(label(tr("Version {v}", v=__version__), "muted"))
         self.insert(label(tr("Free and open-source software under the MIT licence. It uses Qt, NumPy, SciPy, h5py, openpyxl, "
-                             "Pillow, contourpy and igor2, each under its own licence.")))
+                             "Pillow, contourpy, igor2, pySerial and PyVISA, each under its own licence.")))
         self.insert(label(tr("Qt is © The Qt Company Ltd. and other contributors. Qt and igor2 are under the GNU LGPL, version 3: "
                              "its text, and that of the GNU GPL, are among the licences.")))
         licences = button(tr("Licences"), lambda: QDesktopServices.openUrl(licences_place()))

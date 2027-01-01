@@ -117,6 +117,10 @@ the same (`ui/options.py`).
 chooses separator, decimal mark, header and units by trying the alternatives and judging which gives the most regular table.
 Regular numeric files take a fast path through NumPy.
 
+`instruments.py` talks to instruments in lines of text, through pySerial or PyVISA. `Listener` is a thread that only reads and puts
+(time, numbers) in a queue: it never touches the project, which belongs to the thread of the interface. `Fields` finds the numbers;
+the first line fixes their places, so a faulty sensor cannot move the values of another to its column.
+
 ### `plotting/`: the figures
 
 | File | Contents |
@@ -125,6 +129,7 @@ Regular numeric files take a fast path through NumPy.
 | `ticks.py` | automatic ranges and round ticks: linear, logarithmic, dates and durations |
 | `markup.py` | `x^2`, `V_{max}`, `\alpha`: parsing and layout of text |
 | `figure.py` | the drawing with `QPainter` |
+| `surface.py` | surfaces in space: projection, patches from the farthest to the nearest, walls and axes |
 | `export.py` | PDF, SVG, PNG, TIFF, JPEG |
 | `colors.py` | palette and colour maps |
 
@@ -140,6 +145,11 @@ the traces that share the axis, so the same name stands in the same place, and `
 From there on everything works with numbers; only `ticks.py` writes names. A box plot is a trace with `shape="box"`: `Source.boxes`
 groups the values by x and calculates the quartiles once.
 
+**Surfaces.** A matrix seen in space is still drawn with `QPainter`, not with OpenGL: so it goes to PDF and SVG like everything else, and
+the packages need no graphics libraries. `View` projects without perspective and sorts the patches from the farthest to the nearest.
+At most 90 × 90 patches are drawn, and larger matrices are averaged first: with more, the patches would be smaller than what can be
+seen, and turning would be slow.
+
 Drawing also returns the geometry (`PanelGeometry`): where panels, legends and texts are. The interface uses it to know what is
 under the pointer.
 
@@ -150,13 +160,22 @@ under the pointer.
 | `context.py` | what everything shares: session, selection, x range, signals |
 | `main_window.py` | menus, toolbar, side-by-side tabs, opening and saving |
 | `table_editor.py`, `graph_editor.py`, `text_editors.py` | the editors in the tabs |
+| `columns.py` | dragging columns from a table to a graph: what is carried, and what happens where it is dropped |
 | `cursors.py` | cursors A and B: where they are and what they measure; `graph_editor.py` draws and moves them |
+| `recorder.py`, `measuring.py` | moving readings from an instrument to a table; the dialog and the bar of a measurement |
 | `properties.py`, `fit_panel.py`, `analysis_panel.py`, `options.py` | the panels on the right |
 | `console.py` | console and scripts |
 | `dialogs.py`, `widgets.py`, `icons.py`, `theme.py` | dialogs and common pieces |
 | `recovery.py`, `settings.py` | safety copies, preferences |
 
-Moving and zooming a graph uses `Session.view`, which makes no undo steps: otherwise every movement would make one.
+Moving and zooming a graph uses `Session.view`, which makes no undo steps: otherwise every movement would make one. Cursors (`Session.cursor`) work the same way, and undo leaves them where
+they are.
+
+**Measuring.** Every 0.2 s `Recorder` empties the queue of the `Listener` and calls `Session.append`, which adds rows without an undo
+step. `Project.extend` adds them to the states kept for undo and redo too, otherwise undoing a change of colour would throw away
+measured data. The arrays are shared between states, so each is made longer only once. If drawing is slow the pause grows, so that
+the window always answers. Views are refreshed while a person is typing: fields being edited keep their text
+(`widgets.being_typed`). The recorder belongs to `Context` and survives a change of theme or language.
 
 **Console.** User code runs in the same process and thread as the interface, so it can use `sp` without synchronisation. To
 keep the window alive and make **Stop** work, `sys.settrace` checks every line that runs. A single long calculation inside
@@ -169,7 +188,7 @@ safer than updating every text in place.
 
 The English text in the code is the key: `tr("New table")`. Messages with variable parts (`There is no table called "x"`) are
 recognised with templates such as `There is no table called "{name}"`. So `core/` and `analysis/` write errors in plain English
-and know nothing about languages. `tests/test_i18n.py` reads the code and fails if a translation is missing or no longer used.
+and know nothing about languages. For every language, `tests/test_i18n.py` reads the code and fails if a translation is missing or no longer used.
 
 ## Tests
 
@@ -178,6 +197,7 @@ and know nothing about languages. `tests/test_i18n.py` reads the code and fails 
 | `test_core.py`, `test_session.py` | model, formulas, undo, commands, history that can be run again |
 | `test_fitting.py`, `test_operations.py`, `test_matrices.py` | results against published reference values (NIST, York) or exact ones |
 | `test_io.py` | reading files of several kinds, and oddities |
+| `test_instruments.py` | instruments played by a small server on the same computer; rows that arrive while undoing |
 | `test_times.py` | dates and durations, from the file to the axis |
 | `test_plotting.py` | ticks, text, export |
 | `test_safety.py` | hostile and damaged files end in a message |
@@ -190,7 +210,7 @@ Qt runs on the `offscreen` platform, without showing windows. On Windows that pl
 ## Packages
 
 `packaging/build.py` makes the stand-alone app with PyInstaller, starts it with `--self-test` (opens the examples, exports,
-reads back) and, with `--package`, produces the files to distribute: an Inno Setup installer and a ZIP to run without installing on Windows, `.dmg` on macOS,
+reads back, opens a serial line that leads back to itself) and, with `--package`, produces the files to distribute: an Inno Setup installer and a ZIP to run without installing on Windows, `.dmg` on macOS,
 `.tar.gz` with an install script on Linux. GitHub Actions does the same on the three systems for every `vX.Y.Z` tag.
 
 What goes inside is decided in `fitthesigma.spec`: every licence text ends up in `licenses/`, and on Linux only the system

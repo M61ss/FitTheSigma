@@ -81,7 +81,11 @@ Operations on matrices work the same way, in `analysis/matrices.py`.
 **A command.** Add a method with `@command("Undo label")` to `Session`. Take names, not internal ids, so that the line in
 the history can be read and run again. Raise `FitTheSigmaError` with a sentence that says what to do.
 
-**A language.** Copy `locales/it.py`, translate the values, and add the language to `LANGUAGES` in `i18n.py`.
+**A language.** Copy `locales/it.py`, translate the values, and add the language to `LANGUAGES` in `i18n.py` and to
+`packaging/windows.iss`. Words that stay the same go in `ALSO` in `tests/test_i18n.py`. French, German and Spanish were written
+without a native speaker: corrections to single sentences are very welcome.
+
+**A new text.** It needs a translation in every file of `locales/`, or the tests fail.
 
 ## Rules for the code
 

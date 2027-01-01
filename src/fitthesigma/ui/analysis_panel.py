@@ -67,6 +67,7 @@ class AnalysisPanel(Page):
         self.help.setText(tr(op.help))
         self.help.setVisible(bool(op.help))
         self.picker.set_second(op.needs_second)
+        self.picker.set_grouped(op.needs_groups)
         self.options.show(op.params)
         self.plot.setVisible(op.group != "Statistics")
         self.result.hide()
@@ -78,7 +79,7 @@ class AnalysisPanel(Page):
             return
         op = OPERATIONS[self.operation.currentData()]
         settings = self.options.values()
-        low, high = self.ctx.x_range
+        low, high = (None, None) if op.needs_groups else self.ctx.x_range
         settings |= {k: v for k, v in (("x_min", low), ("x_max", high)) if v is not None}
         if op.needs_second:
             settings["second"] = self.picker.second_name()
@@ -89,7 +90,7 @@ class AnalysisPanel(Page):
             return
         self.result.setVisible(bool(out.numbers))
         rows = [(tr(k), format_number(v, 6) if isinstance(v, float) else str(v)) for k, v in out.numbers.items()]
-        self.text = f"{tr(op.label)}, {names[2]}\n" + "\n".join(f"{k}: {v}" for k, v in rows)
+        self.text = f"{tr(op.label)}, {names[2] if isinstance(names[2], str) else ', '.join(names[2])}\n" + "\n".join(f"{k}: {v}" for k, v in rows)
         self.outcome.setText("<table>" + "".join(
             f"<tr><td style='padding:1px 12px 1px 0'>{html.escape(k)}</td><td><b>{html.escape(v)}</b></td></tr>"
             for k, v in rows) + "</table>")

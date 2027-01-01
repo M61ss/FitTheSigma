@@ -337,6 +337,7 @@ class Trace:
     z_max: float | None = None
     z_log: bool = False
     show_image: bool = True
+    surface: bool = False  # matrices: in space, seen from the azimuth and elevation of the panel
     contours: int = 0
     colorbar: bool = True
     id: str = field(default_factory=new_id)
@@ -373,12 +374,29 @@ class Panel:
     legend_y: float = 0.97
     legend_frame: bool = False
     letter: str = ""
+    azimuth: float = -60.0  # degrees: where a surface is seen from
+    elevation: float = 30.0
     row: int = 0
     column: int = 0
     id: str = field(default_factory=new_id)
 
     def axis(self, name: str) -> Axis:
         return {"x": self.x, "left": self.left, "right": self.right}[name]
+
+    @property
+    def surface(self) -> Trace | None:
+        """The matrix drawn in space, if there is one. It takes the whole panel."""
+        return next((t for t in self.traces if t.kind == "image" and t.surface and t.visible), None)
+
+
+@dataclass
+class Cursor:
+    """A mark that sits on a trace, to measure. It is never printed."""
+
+    letter: str = "A"  # A | B
+    trace: str = ""  # id
+    row: int = -1  # of the data; -1 on fits and functions
+    x: float = 0.0
 
 
 @dataclass
@@ -394,10 +412,21 @@ class Graph:
     font: str = "Arial"
     font_size: float = 9.0  # points
     axis_width: float = 0.8
+    cursors: list[Cursor] = field(default_factory=list)
     id: str = field(default_factory=new_id)
 
     def panel(self, panel_id: str) -> Panel | None:
         return next((p for p in self.panels if p.id == panel_id), None)
+
+    def x_group(self, panel: Panel) -> list[Panel]:
+        """The panels with the same x axis as this one, itself included."""
+        if not self.share_x or panel.surface:
+            return [panel]
+        return [p for p in self.panels if p.column == panel.column and not p.surface]
+
+    def x_owner(self, panel: Panel) -> Panel:
+        """The panel whose settings of the x axis apply: the lowest of those that share it."""
+        return max(self.x_group(panel), key=lambda p: p.row)
 
     def traces(self):
         for panel in self.panels:

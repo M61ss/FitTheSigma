@@ -5,6 +5,7 @@ export. This page follows that path, then covers analysis, scripts and every sho
 
 - [Quick start](#quick-start)
 - [Tables](#tables)
+- [Measuring](#measuring)
 - [Uncertainties](#uncertainties)
 - [Graphs](#graphs)
 - [Fits](#fits)
@@ -18,7 +19,8 @@ export. This page follows that path, then covers analysis, scripts and every sho
 ## Quick start
 
 1. Drop a data file on the window, or press Ctrl+I. Or make a table with Ctrl+T and paste cells from a spreadsheet.
-2. Select the columns to plot and press **Plot**. The first selected column is x.
+2. Select the columns to plot and press **Plot**. The first selected column is x. To add a column to a graph that is already
+   open, drag its heading there.
 3. Open the **Fit** panel (Ctrl+F), choose a function and press **Fit**.
 4. Press Ctrl+E to export the figure.
 
@@ -72,6 +74,29 @@ changes how a column is shown, and also reads a column of text.
 Underneath they are seconds, so formulas work: `t - min(t)` is the time from the start. In fits on dates, x is counted
 in seconds from the first date of the column, which is written under the result.
 
+## Measuring
+
+**Data > Read from an instrument…** fills a table while an instrument measures. It works with anything that sends its readings
+as lines of text: an Arduino, a balance or a multimeter on a serial port, and instruments on USB, GPIB or the network that
+follow the VISA standard.
+
+1. Choose the serial port, or press **Search** to look for VISA instruments (this asks the devices on your local network). An
+   address can also be typed: `COM3`, `/dev/ttyUSB0`, `TCPIP::192.168.1.5::INSTR`, `socket://192.168.1.5:5025`.
+2. Set the speed given in the manual. It only matters on serial ports.
+3. If the instrument sends by itself, leave the question empty. If it must be asked, write what it expects, such as
+   `MEAS:VOLT?` or `READ?`, and how often to ask.
+4. Press **Start measuring**. A table and a graph appear and grow. **Stop measuring** is above the documents.
+
+Each line becomes a row with the time in seconds and the numbers in the line: `1.5, 2.5`, `1,5; 2,5` and `T=23.5 C; RH=40 %` are
+all understood. The first line with numbers decides the columns; a value that is missing later leaves an empty cell. When the
+instrument sends by itself, its first line is skipped, because it may have lost its beginning.
+
+Meanwhile the app works as usual: add calculated columns, fit, change the graph. Undo never takes away measured rows, unless it
+goes back to before the measurement. Everything that arrives is also in the copy made every minute.
+
+For USB and GPIB, install the VISA library of the maker of the instrument (NI, Keysight, Rohde & Schwarz). Serial ports and
+the network need nothing else. On Linux your user must be allowed to use serial ports: usually that means the group `dialout`.
+
 ## Uncertainties
 
 Select a column and open **Properties > Uncertainty**. It can be the same for all values, a percentage, taken from
@@ -94,6 +119,7 @@ single formula and shows how much each quantity weighs on the result.
 | See the values along a line of an image | Profile tool, then drag the line |
 | Change an axis, a trace or the figure | Double-click it |
 | Move legend or text | Drag it |
+| Add data | Drag the headings of selected columns from a table: onto the curves to add them, onto the x axis to use one as x, beside the panel for an axis on the right |
 | Compare many curves | **Graph > Stack curves…** draws each one above the one before |
 
 **Properties** holds the rest: colours, markers, lines, logarithmic scales, second vertical axis, grids of panels,
@@ -106,7 +132,7 @@ differences, the slope between them, 1/Δx (the frequency, if they mark one peri
 
 Drag a cursor, or move the active one with the arrow keys: left and right go from point to point (ten at a time with Shift),
 up and down change curve, A and B choose the cursor. On fits and functions cursors stand anywhere. **Use as range** makes fits
-and analysis use only the data between them. Cursors are not saved with the project.
+and analysis use only the data between them. Cursors are saved with the project. They are not drawn on exported figures.
 
 ### Names along the axis, and box plots
 
@@ -160,13 +186,29 @@ The **Analysis** menu and panel work on the chosen columns and range. Results go
 | Calculus | derivative, integral |
 | Reshape | interpolate, average in groups, normalize, remove baseline |
 | Peaks and distributions | find peaks, histogram, level crossings |
-| Statistics | describe, weighted mean, linear correlation, t-tests, compare two columns, normality |
+| Statistics | describe, weighted mean, linear correlation, t-tests, compare two columns, compare groups (ANOVA), normality |
+
+### Comparing groups
+
+**Compare groups (ANOVA)** answers: do several groups have the same mean? The groups are columns side by side, or one column of
+values with the group of each in another column. There are three tests:
+
+- **ANOVA**, when the groups scatter by similar amounts. The result includes the Levene test, which checks this.
+- **Welch**, when they do not.
+- **Kruskal–Wallis**, on ranks, when the values are far from Gaussian.
+
+A small p-value says that at least one group differs. The table says which: it compares the groups two by two (Tukey–Kramer,
+Games–Howell, or Mann–Whitney with the correction of Holm), and its p-values already take the number of comparisons into account.
 
 ## Images and matrices
 
 Images and two-dimensional data become matrices with their own x and y scales. They can be drawn as an image, with
 contour lines, on a linear or logarithmic colour scale. **Extract profile** gives one row or column, or the average of all, as a
 table. On an image, the profile tool gives the values along any line you drag; the next line updates the same table and graph.
+
+**Surface** draws a matrix as a surface in space; an image becomes one, and back, with **Properties > Surface in space**. Drag it
+to turn it, or use the arrow keys; a double-click puts it back. The pointer reads x, y and z. Very large matrices are drawn with fewer
+patches, each with the mean of its cells: the image shows every detail, the surface shows the shape.
 
 **Data > Matrix from columns…** makes a matrix from three columns x, y, z. Points already on a regular grid keep it. The others
 are interpolated, or averaged in each cell. Where there are no points around, the matrix stays empty.
@@ -254,7 +296,28 @@ sp.new_table("Map", {"x (mm)": x, "y (mm)": y, "T (K)": 300 + 5 * x * y})
 m = sp.to_matrix("Map", "x", "y", "T", columns=50, rows=50)
 flat = sp.transform(m, "background", method="plane")
 sp.plot_matrix(flat, contours=5)
+surface = sp.plot_matrix(m, surface=True)
+sp.panel(surface, azimuth=-40, elevation=25)
 print(sp.table(sp.line_profile(flat, (0.1, 0.1), (0.9, 0.9), width=3)).columns)
+```
+
+Groups compared, and x changed for the curves of a graph:
+
+```python
+sp.new_table("Samples", {"A": [5.1, 4.9, 5.0], "B": [5.6, 5.5, 5.8], "C": [5.0, 5.2, 4.9]})
+print(sp.analyze("anova", "Samples", None, ["A", "B", "C"]).numbers["p-value"])
+sp.add_column("Run", "t2", unit="ms", formula="1000*t")
+sp.against(sp.plot("Run", "t", "V"), "Run", "t2")
+```
+
+An instrument, read from a script. `ask` and `read` return `None` if nothing arrives in time:
+
+```text
+with sp.instrument("COM3", baud=115200) as meter:
+    sp.new_table("Scan", {"set (V)": [], "I (A)": []})
+    for volt in np.arange(0, 5, 0.1):
+        meter.write(f"VOLT {volt:.2f}")
+        sp.append("Scan", {"set": volt, "I": float(meter.ask("MEAS:CURR?"))})
 ```
 
 Main commands. `help(sp.fit)` in the console explains each one.
@@ -264,8 +327,9 @@ Main commands. `help(sp.fit)` in the console explains each one.
 | `load`, `load_text`, `export` | read data files, write figures and tables |
 | `new_table`, `table`, `add_column`, `set_column`, `column` | tables and columns |
 | `exclude`, `sort`, `insert_rows`, `delete_rows` | rows |
+| `instrument`, `append` | talk to an instrument, add rows while measuring (without an undo step) |
 | `plot`, `plot_function`, `plot_matrix` | make graphs |
-| `style`, `stack`, `axis`, `panel`, `graph`, `layout`, `annotate` | change graphs |
+| `against`, `cursor`, `style`, `stack`, `axis`, `panel`, `graph`, `layout`, `annotate` | change graphs |
 | `fit`, `fit_many`, `analyze` | analysis |
 | `new_matrix`, `to_matrix`, `matrix`, `transform`, `profile`, `line_profile` | matrices |
 | `new`, `open`, `save`, `undo`, `redo` | project |
@@ -276,7 +340,7 @@ Functions for `fit`: `line`, `proportional`, `constant`, `poly` (with `degree=3`
 
 Operations for `analyze`: `smooth`, `filter`, `fft`, `welch`, `spectrogram`, `correlate`, `autocorrelation`,
 `envelope`, `derivative`, `integral`, `interpolate`, `average`, `normalize`, `baseline`, `peaks`, `histogram`,
-`crossings`, `describe`, `weighted_mean`, `correlation`, `t_test`, `compare`, `normality`.
+`crossings`, `describe`, `weighted_mean`, `correlation`, `t_test`, `compare`, `anova`, `normality`.
 
 Operations for `transform`: `smooth`, `background`, `gradient`, `scale`, `bin`, `turn`, `fft`, `formula`.
 

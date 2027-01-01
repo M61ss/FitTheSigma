@@ -1,6 +1,7 @@
 # Project status
 
-Updated on 1 January 2027. Version 0.1.0 is the first one published.
+Updated on 1 January 2027. Version 0.1.0 is the first one published. After it: instruments, surfaces in space, ANOVA, dragging
+columns, cursors saved with the project, French, German and Spanish (see *Unreleased* in the [changelog](../CHANGELOG.md)).
 
 **The app is complete for a first version**: it starts, installs on Windows, and has a guide and tests. To understand the code
 start from [architecture.md](architecture.md); for the commands, from [CLAUDE.md](../CLAUDE.md) or
@@ -19,13 +20,18 @@ fits, figures for reports).
 - Licences: every text is in the packages, and nothing in them is under the GPL (except the PyInstaller bootloader, which has
   an exception for this use).
 - Windows installer: installation, self-test of the installed app, and removal without leftovers.
-- The look, checked on screenshots: light and dark, in English and Italian.
+- The look, checked on screenshots: light and dark, in English and Italian. The new parts also in French, German and Spanish.
+- ANOVA against the certified values of NIST, and the comparisons two by two against R.
 - Hostile and damaged files, and a program that clicks and types at random in the window: what they found is fixed and has tests.
 - Every fit function finds the right parameters again from its own guess, whatever the units.
 
 ## Never tried
 
 - The app used by a person on macOS and Linux.
+- A real instrument. Acquisition is tested against a server on the same computer, a serial line that leads back to itself and
+  PyVISA-py over the network; never on a real serial port, USB or GPIB.
+- Dragging columns with a real mouse: the tests send the events of Qt.
+- French, German and Spanish read by someone who speaks them.
 
 ## To publish a version
 
@@ -37,12 +43,9 @@ The packages are not signed: Windows and macOS show a warning. Signing needs pai
 
 ## Ideas for later
 
-- Dragging columns onto a graph.
-- 3D surfaces.
-- Cursors saved with the project.
-- Comparing more than two groups (ANOVA).
-- Live acquisition from instruments (serial port, VISA).
-- More languages for the interface.
+- Continuing a measurement in the same table.
+- Two-way ANOVA.
+- Signed packages for Windows and macOS.
 
 ## Decisions
 
@@ -51,4 +54,6 @@ The packages are not signed: Windows and macOS show a warning. Signing needs pai
 - Arrays are immutable: a change replaces them, so undo shares them without copying.
 - Everything in the repository is in English: code, comments, documents, commits. The only exception is the translation of the
   interface: `locales/` and the texts of the installers.
+- Surfaces are drawn with `QPainter`, without OpenGL: they export as vectors like the other figures.
+- Measured rows are not undo steps, and undo never removes them.
 - Scripts inside a project never start by themselves when it is opened.

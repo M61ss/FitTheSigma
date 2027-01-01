@@ -9,7 +9,7 @@ from __future__ import annotations
 import importlib
 import re
 
-LANGUAGES = {"en": "English", "it": "Italiano"}
+LANGUAGES = {"en": "English", "de": "Deutsch", "es": "Español", "fr": "Français", "it": "Italiano"}
 _catalog: dict[str, str] = {}
 _patterns: list[tuple[re.Pattern, str]] = []
 language = "en"

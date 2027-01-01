@@ -41,6 +41,7 @@ from fitthesigma.ui.console import Console
 from fitthesigma.ui.context import Context
 from fitthesigma.ui.fit_panel import FitPanel
 from fitthesigma.ui.graph_editor import GraphEditor
+from fitthesigma.ui.measuring import InstrumentDialog, MeasureBar
 from fitthesigma.ui.properties import Properties
 from fitthesigma.ui.table_editor import TableEditor
 from fitthesigma.ui.text_editors import MatrixEditor, NoteEditor, ScriptEditor
@@ -292,6 +293,7 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(QByteArray.fromHex(settings["geometry"].encode()))
         if settings["state"]:
             self.restoreState(QByteArray.fromHex(settings["state"].encode()))
+        self.measure_bar.refresh()  # the saved state knows nothing of what is being measured now
         self.refresh()
 
     # construction
@@ -349,6 +351,7 @@ class MainWindow(QMainWindow):
         a(m, "Add column", lambda: self._table_do("add_column"), icon="plus")
         a(m, "Add calculated column…", lambda: self._table_do("add_formula"), "Ctrl+Shift+F", "formula")
         a(m, "Matrix from columns…", self.new_matrix, icon="matrix")
+        a(m, "Read from an instrument…", self.read_instrument, icon="import")
         m.addSeparator()
         a(m, "New note", self.new_note, icon="note")
 
@@ -460,6 +463,9 @@ class MainWindow(QMainWindow):
         bar.addWidget(spacer)
         add("Search a command…", "Search")
         self.toolbar = bar
+        self.addToolBarBreak()
+        self.measure_bar = MeasureBar(self.ctx.recorder)
+        self.addToolBar(self.measure_bar)
 
     def _make_editor(self, item):
         if isinstance(item, Table):
@@ -467,6 +473,7 @@ class MainWindow(QMainWindow):
         if isinstance(item, Graph):
             editor = GraphEditor(self.ctx, item.id)
             editor.view.edit_requested.connect(self._edit_section)
+            editor.view.measured.connect(lambda: self.setWindowModified(self.ctx.project.dirty))
             return editor
         if isinstance(item, Matrix):
             return MatrixEditor(self.ctx, item.id)
@@ -609,6 +616,12 @@ class MainWindow(QMainWindow):
     def new_matrix(self) -> None:
         dialogs.MatrixDialog(self.ctx, self).exec()
 
+    def read_instrument(self) -> None:
+        if self.ctx.recorder.running:
+            self.ctx.message.emit(tr("Stop the measurement that is going on first"), "error")
+        else:
+            InstrumentDialog(self.ctx, self).exec()
+
     def uncertainty(self) -> None:
         dialog = dialogs.UncertaintyDialog(self.ctx, self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -664,6 +677,7 @@ class MainWindow(QMainWindow):
 
     def new_project(self) -> None:
         if self.confirm_discard():
+            self.ctx.recorder.stop()
             self.workspace.close_all()
             self.session.new()
             recovery.discard()
@@ -680,6 +694,7 @@ class MainWindow(QMainWindow):
     def load_project(self, path: Path) -> bool:
         if not self.confirm_discard():
             return False
+        self.ctx.recorder.stop()
         opened = [editor.item_id for _, _, editor in self.workspace.editors()]
         self.workspace.close_all()
         if not self.ctx.do(self._load, path):
@@ -771,6 +786,7 @@ class MainWindow(QMainWindow):
 
     def example(self, index: int) -> None:
         if self.confirm_discard():
+            self.ctx.recorder.stop()
             self.workspace.close_all()
             self.session.new()
             shown = self.ctx.do(EXAMPLES[index][2], self.session)
@@ -828,6 +844,7 @@ class MainWindow(QMainWindow):
         if not self.confirm_discard():
             event.ignore()
             return
+        self.ctx.recorder.stop()
         self.store_layout()
         recovery.discard()
         event.accept()

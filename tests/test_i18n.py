@@ -14,12 +14,22 @@ from fitthesigma.examples import EXAMPLES
 from fitthesigma.io.readers import split_unit
 
 ROOT = Path(fitthesigma.__file__).parent
-# Identical in Italian, or not words.
-SAME = {"OK", "|", "Script", "Hill", "Voigt", "Hann", "Hamming", "Blackman", "Log", "-", "MATLAB", "Excel",
-        "HDF5", "NumPy", "Igor Pro", "Line {n}: ", "&File", "a)", "Slide 16:9", "No", "Min", "Max", "RMS", "W", "t", "χ²", "R²",
-        "Levene", "Savitzky–Golay", "Mann–Whitney", "Kolmogorov–Smirnov", "Pearson r", "Spearman ρ", "p-value",
-        "Peak", "Area", "Area = 1", "Console", "File", "Fit", "Formula", "Parabola", "Test", "dy/dx", "p-value (Pearson)",
-        "p-value (Spearman)", "σ y"}
+# Names, symbols and what is not words: the same in every language.
+SAME = {"OK", "|", "Hill", "Voigt", "Hann", "Hamming", "Blackman", "-", "MATLAB", "Excel", "HDF5", "NumPy", "Igor Pro", "a)",
+        "W", "t", "F", "H", "χ²", "R²", "RMS", "ANOVA", "Levene", "Savitzky–Golay", "Mann–Whitney", "Kolmogorov–Smirnov",
+        "Pearson r", "Spearman ρ", "dy/dx", "σ y"}
+# English words that are also words of the language.
+ALSO = {
+    "de": {"Amplitude", "Band", "Format", "Integral", "Linear", "Matrix", "Max", "Maximum", "Maximum = 1", "Median", "Min",
+           "Minimum", "Name", "Operation", "Orange", "Peaks", "Phase", "Plus", "Sigmoid", "Signal", "Test", "Version {v}"},
+    "es": {"&Scripts", "Integral", "Matrices", "Panel", "Script", "Scripts"},
+    "fr": {"&Scripts", "Amplitude", "Annotation", "Axes", "Console", "Diffraction", "Distance", "Figure", "Format", "Image",
+           "Instrument", "Licences", "Matrices", "Max", "Maximum", "Maximum = 1", "Min", "Minimum", "Monotone (PCHIP)", "Notes",
+           "Orange", "Oscillations", "Page, 150 mm", "Phase", "Plus", "Point (1.5)", "Points", "Question", "Script", "Scripts",
+           "Segments", "Signal", "Surface", "Test", "Triangle", "Type", "Version {v}", "Violet"},
+    "it": {"&File", "Area", "Area = 1", "Console", "File", "Fit", "Formula", "Max", "Min", "Parabola", "Script", "Slide 16:9",
+           "Test", "p-value", "p-value (Pearson)", "p-value (Spearman)"},
+}
 
 
 def sample(node) -> str | None:
@@ -94,7 +104,8 @@ def texts_in_catalogues() -> set[str]:
         found |= {m.label, m.group}
     found |= {v[0] for v in models.PEAK_SHAPES.values()}
     x = np.arange(0, 20, 0.02)
-    data = Data(x, np.sin(x) + 0.1 * np.random.default_rng(0).normal(size=len(x)), "x", "y", "s", "V", np.ones(len(x)), np.cos(x), "z")
+    data = Data(x, np.sin(x) + 0.1 * np.random.default_rng(0).normal(size=len(x)), "x", "y", "s", "V", np.ones(len(x)), np.cos(x), "z",
+                np.arange(len(x)) % 3, ("a", "b", "c"))
     for op in [*OPERATIONS.values(), *MATRIX_OPERATIONS.values()]:
         found |= {op.label, op.help} | {t for p in op.params for t in (p.label, p.help)}
         found |= {t for p in op.params for _, t in p.choices}
@@ -104,6 +115,9 @@ def texts_in_catalogues() -> set[str]:
         out = op.run(data)
         if out.matrix:
             found |= {split_unit(v)[0] for v in (out.matrix.y_label, out.matrix.z_label)}
+        if op.key == "anova":
+            out.columns += op.run(data, test="kruskal").columns
+            out.numbers |= op.run(data, test="kruskal").numbers
         found |= set(out.numbers) | {name for name, _, _ in out.columns if name not in ("x", "y")}
     found |= {t for _, t, _ in browser.GROUPS} | {t for _, t in dialogs.STYLE_NAMES} | set(widgets._COLOR_NAMES.values())
     found |= {t for group in dialogs.FILE_TYPES.values() for _, t in group}
@@ -117,26 +131,26 @@ def texts_in_catalogues() -> set[str]:
     return found - {""}
 
 
-@pytest.fixture
-def italian():
-    i18n.set_language("it")
-    yield
+@pytest.fixture(params=[code for code in i18n.LANGUAGES if code != "en"])
+def language(request):
+    i18n.set_language(request.param)
+    yield request.param
     i18n.set_language("en")
 
 
-def missing() -> list[str]:
-    every = texts_in_code() | texts_in_catalogues()
-    return sorted(t for t in every if t not in SAME and i18n.tr(t) == t)
+@pytest.fixture(scope="module")
+def texts() -> set[str]:
+    return texts_in_code() | texts_in_catalogues()
 
 
-def test_italian_is_complete(italian):
-    assert missing() == []
+def test_every_text_is_translated(language, texts):
+    assert sorted(t for t in texts if t not in SAME | ALSO[language] and i18n.tr(t) == t) == []
 
 
-def test_no_unused_translations(italian):
+def test_no_unused_translations(language, texts):
     import re
 
-    every = [re.sub(r"\{\w+\}|<\d+>", "@", t) for t in texts_in_code() | texts_in_catalogues()]
+    every = [re.sub(r"\{\w+\}|<\d+>", "@", t) for t in texts]
     unused = []
     for key in i18n._catalog:
         shape = re.compile(".+".join(re.escape(p) for p in re.split(r"\{\w+\}", key)), re.DOTALL)
@@ -145,7 +159,7 @@ def test_no_unused_translations(italian):
     assert unused == []
 
 
-def test_placeholders_match(italian):
+def test_placeholders_match(language):
     import string
 
     def names(text):
@@ -153,11 +167,22 @@ def test_placeholders_match(italian):
 
     for key, value in i18n._catalog.items():
         assert names(value) <= names(key), key
+        assert value.strip() and key.count("\n") == value.count("\n"), key
 
 
-def test_messages_with_values_are_translated(italian):
+def test_menus_have_different_keys(language):
+    menus = [i18n.tr(t) for t in ("&File", "&Edit", "&Data", "&Graph", "&Analysis", "&Scripts", "&View", "&Help")]
+    keys = [m[m.index("&") + 1].lower() for m in menus]
+    assert len(set(keys)) == len(keys), menus
+
+
+def test_messages_with_values_are_translated():
+    i18n.set_language("it")
     assert i18n.tr('There is no table called "Prova"') == 'Non c\'è nessuna tabella chiamata "Prova"'
     assert i18n.tr("y smoothed") == "y lisciato"
+    i18n.set_language("de")
+    assert i18n.tr('There is no table called "Probe"') == "Es gibt keine Tabelle namens „Probe“"
+    i18n.set_language("en")
 
 
 def test_unknown_language_falls_back():

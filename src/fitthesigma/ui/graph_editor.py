@@ -9,12 +9,12 @@ from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QButtonGroup, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
 
-from fitthesigma.core.model import Graph, Trace
+from fitthesigma.core.model import Graph, Panel, Trace
 from fitthesigma.core.numbers import format_number
 from fitthesigma.i18n import tr
 from fitthesigma.plotting import markup
 from fitthesigma.plotting.figure import Figure, PanelGeometry, polygon, size
-from fitthesigma.ui import icons, theme
+from fitthesigma.ui import columns, icons, theme
 from fitthesigma.ui.context import Context
 from fitthesigma.ui.cursors import Cursors, write
 from fitthesigma.ui.widgets import button, label, popup, tool
@@ -34,6 +34,8 @@ class FigureView(QWidget):
         self.ctx, self.graph_id = ctx, graph_id
         self.mode = "pan"  # pan | zoom | range | exclude | cursors | profile
         self.cursors = Cursors(ctx.session.source)
+        if self.graph:
+            self.cursors.load(self.graph)
         self.profile: tuple[str, tuple[float, float], tuple[float, float]] | None = None  # panel id and ends, in data units
         self.profile_table = ""  # id of the table with the last profile, used again by the next
         self.geometry_list: list[PanelGeometry] = []
@@ -41,6 +43,8 @@ class FigureView(QWidget):
         self._drag: dict | None = None
         self._hover: tuple[QPointF, str] | None = None
         self._band: QRectF | None = None
+        self._drop: tuple[QRectF, str] | None = None  # where the columns being dragged would go, and what they would do
+        self.setAcceptDrops(True)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMinimumSize(220, 160)
@@ -144,6 +148,25 @@ class FigureView(QWidget):
             painter.setPen(QPen(accent, 2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(self._hover[0], 6, 6)
+        if self._drop:
+            self._paint_drop(painter, *self._drop)
+
+    def _paint_drop(self, painter, area: QRectF, text: str) -> None:
+        accent = QColor(theme.current.accent)
+        fill = QColor(accent)
+        fill.setAlpha(45)
+        painter.setPen(QPen(accent, 2))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(area, 4, 4)
+        painter.setFont(self.font())
+        words = QRectF(painter.fontMetrics().boundingRect(text)).adjusted(-10, -5, 10, 5)
+        words.moveCenter(area.center())
+        words.moveLeft(min(max(words.left(), 4), max(self.width() - words.width() - 4, 4)))  # the strip of an axis is narrow
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(accent)
+        painter.drawRoundedRect(words, 4, 4)
+        painter.setPen(QColor(theme.current.accent_ink))
+        painter.drawText(words, Qt.AlignmentFlag.AlignCenter, text)
 
     def _is_active(self) -> bool:
         return self.ctx.item_id == self.graph_id
@@ -172,6 +195,8 @@ class FigureView(QWidget):
         if (low is None and high is None) or not self._is_active() or self.ctx.panel >= len(self.geometry_list):
             return None
         g = self.geometry_list[self.ctx.panel]
+        if g.view:
+            return None
         plot = self._rect_to_widget(g.plot)
 
         def at(value, default):
@@ -256,6 +281,8 @@ class FigureView(QWidget):
         if part != "plot":
             return None
         _, scale = self._page()
+        if g.view:  # the curves of a panel with a surface are not drawn
+            return None
         best, best_distance = None, reach / scale
         for k, trace in enumerate(g.panel.traces):
             if not trace.visible or trace.kind not in ("xy", "residuals") or trace.shape == "box":
@@ -284,6 +311,8 @@ class FigureView(QWidget):
     def _curve_under(self, unit: QPointF, g: PanelGeometry) -> int | None:
         """Trace whose line passes under the pointer."""
         _, scale = self._page()
+        if g.view:
+            return next(k for k, t in enumerate(g.panel.traces) if t is g.panel.surface)
         for k in reversed(range(len(g.panel.traces))):
             trace = g.panel.traces[k]
             if not trace.visible or trace.kind == "image" or trace.shape == "box":
@@ -330,6 +359,9 @@ class FigureView(QWidget):
         if g.legend and g.legend.contains(unit):
             self._drag |= {"kind": "legend", "corner": g.legend.topLeft()}
             return
+        if g.view:
+            self._drag |= {"kind": "turn", "origin": (g.panel.azimuth, g.panel.elevation)}
+            return
         edges = self._range_edges()
         if edges and part == "plot":
             for side, x in enumerate(edges[:2]):
@@ -369,6 +401,12 @@ class FigureView(QWidget):
             move_x = fx if d["part"] in ("plot", "x") else 0.0
             move_y = fy if d["part"] != "x" else 0.0
             self._set_view(d["panel"], g, (-move_x, 1 - move_x), (-move_y, 1 - move_y), d["part"])
+        elif d["kind"] == "turn":
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            azimuth, elevation = d["origin"]  # the side of the plot is worth half a turn; never from below
+            turn = azimuth - 180 * shift.x() / plot.width(), min(max(elevation + 180 * shift.y() / plot.height(), 0.0), 90.0)
+            self.ctx.session.view(self.graph.name, d["panel"], turn=turn)
+            self.refresh()
         elif d["kind"] == "zoom":
             self._band = QRectF(d["start"], position).normalized().intersected(plot)
             self.update()
@@ -447,8 +485,61 @@ class FigureView(QWidget):
             x, y = note.x, note.y
             note.x, note.y = d["origin"]  # so that undo returns here
             self.ctx.do(session.edit_annotation, name, d["index"], panel, x=x, y=y)
-        elif d["kind"] == "pan":
+        elif d["kind"] in ("pan", "turn"):
             self._settle.start()
+
+    # columns dragged from a table
+
+    def _drop_at(self, position: QPointF) -> tuple[int, str, QRectF] | None:
+        """Panel, part and area of the widget where columns would be dropped."""
+        unit = self._to_units(position)
+        index, g, part = self._locate(unit)
+        if g is None:  # a panel without a right axis still has room for one
+            index, g = next(((i, g) for i, g in enumerate(self.geometry_list) if g.plot.top() <= unit.y() <= g.plot.bottom()
+                             and g.plot.right() < unit.x() < g.plot.right() + 900), (-1, None))
+            part = "right"
+        if g is None:
+            return None
+        plot = self._rect_to_widget(g.plot)
+        if part == "x":
+            return index, part, QRectF(plot.left(), plot.bottom() + 2, plot.width(), 34)
+        if part == "right":
+            return index, part, QRectF(plot.right() + 2, plot.top(), 34, plot.height())
+        return index, "plot", plot
+
+    def _dropping(self, event) -> tuple[str, object, int, QRectF] | None:
+        carried = columns.unpack(self.ctx, event.mimeData())
+        place = self._drop_at(event.position()) if carried and self.graph else None
+        if place is None:
+            return None
+        index, part, area = place
+        return *columns.drop(self.ctx, self.graph, index, part, *carried), index, area
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasFormat(columns.MIME):
+            event.acceptProposedAction()
+        else:
+            event.ignore()  # files go to the window
+
+    def dragMoveEvent(self, event):
+        found = self._dropping(event)
+        self._drop = (found[3], found[0]) if found else None
+        event.setAccepted(found is not None)
+        self.update()
+
+    def dragLeaveEvent(self, event):
+        self._drop = None
+        self.update()
+
+    def dropEvent(self, event):
+        found, self._drop = self._dropping(event), None
+        self.update()
+        if found is None:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        self.ctx.select(item=self.graph_id, panel=found[2])
+        self.ctx.do(found[1])
 
     # cursors and profiles
 
@@ -493,6 +584,16 @@ class FigureView(QWidget):
         self._cursors_moved()
 
     def _cursors_moved(self) -> None:
+        """Keep the new places with the graph, then tell who shows the numbers."""
+        graph, session = self.graph, self.ctx.session
+        for letter in ("A", "B"):
+            mark = self.cursors.marks.get(letter)
+            found = next(((p, t) for p, panel in enumerate(graph.panels) for t, trace in enumerate(panel.traces)
+                          if mark and trace.id == mark.trace), None)
+            if found:
+                session.cursor(graph.name, letter, found[1], mark.x, mark.row, found[0])
+            elif any(c.letter == letter for c in graph.cursors):
+                session.cursor(graph.name, letter, None)
         self.measured.emit()
         self.update()
 
@@ -571,7 +672,7 @@ class FigureView(QWidget):
             return
         steps = event.angleDelta().y() / 120 or event.angleDelta().x() / 120
         index, g, part = self._locate(self._to_units(event.position()))
-        if g is None or not steps:
+        if g is None or not steps or g.view:
             return
         factor = 0.85**steps
         plot = self._rect_to_widget(g.plot)
@@ -613,7 +714,8 @@ class FigureView(QWidget):
         automatic = (None, None)
         chosen = range(len(graph.panels)) if index is None else [index]
         for i in chosen:
-            self.ctx.session.view(graph.name, i, automatic, automatic, automatic)
+            turn = (Panel.azimuth, Panel.elevation) if graph.panels[i].surface else None
+            self.ctx.session.view(graph.name, i, automatic, automatic, automatic, turn)
             if i < len(self.geometry_list):
                 owner = next(k for k, p in enumerate(graph.panels) if p.id == self.geometry_list[i].x_owner.id)
                 self.ctx.session.view(graph.name, owner, x=automatic)
@@ -629,8 +731,10 @@ class FigureView(QWidget):
         self._hover = None
         if part == "plot":
             hit = self.nearest(position)
-            box = self._box_under(unit, g) if hit is None else None
-            if box:
+            box = self._box_under(unit, g) if hit is None and not g.view else None
+            if g.view:
+                text = self._on_surface(unit, g)
+            elif box:
                 text = box
             elif hit:
                 trace, row = hit[4], hit[2]
@@ -655,6 +759,13 @@ class FigureView(QWidget):
         if before != self._hover:
             self.update()
         self._update_cursor(position)
+
+    def _on_surface(self, unit: QPointF, g: PanelGeometry) -> str:
+        _, scale = self._page()
+        found = g.view.nearest(unit, 10 / scale)
+        if found is None:
+            return tr("Drag to turn the surface")
+        return "   ".join(f"{name} = {format_number(v, 6)}" for name, v in zip("xyz", found))
 
     def _box_under(self, unit: QPointF, g: PanelGeometry) -> str:
         """The numbers of the box under the pointer."""
@@ -711,6 +822,12 @@ class FigureView(QWidget):
         elif key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Plus, Qt.Key.Key_Minus,
                      Qt.Key.Key_Equal) and self.ctx.panel < len(self.geometry_list):
             g = self.geometry_list[self.ctx.panel]
+            if g.view:
+                turn = {Qt.Key.Key_Left: (-5, 0), Qt.Key.Key_Right: (5, 0), Qt.Key.Key_Up: (0, 5), Qt.Key.Key_Down: (0, -5)}.get(key, (0, 0))
+                self.ctx.session.view(self.graph.name, self.ctx.panel, turn=(g.panel.azimuth + turn[0], g.panel.elevation + turn[1]))
+                self.refresh()
+                self._settle.start()
+                return
             dx = {Qt.Key.Key_Left: -0.1, Qt.Key.Key_Right: 0.1}.get(key, 0)
             dy = {Qt.Key.Key_Down: -0.1, Qt.Key.Key_Up: 0.1}.get(key, 0)
             grow = {Qt.Key.Key_Minus: 0.1, Qt.Key.Key_Plus: -0.08, Qt.Key.Key_Equal: -0.08}.get(key, 0)
@@ -851,6 +968,10 @@ class GraphEditor(QWidget):
         self._offer_profile()
         for signal in (ctx.selection, ctx.range_changed, ctx.preview_changed):
             signal.connect(self.view.update)
+        self._first = QTimer(self, singleShot=True, interval=0)  # cursors saved with the project: once the graph has a size
+        self._first.timeout.connect(self.refresh)
+        if self.view.cursors.marks:
+            self._first.start()
 
     def set_mode(self, mode: str) -> None:
         self.view.mode = mode
@@ -862,7 +983,7 @@ class GraphEditor(QWidget):
     def _offer_profile(self) -> None:
         """Only images have profiles."""
         graph = self.view.graph
-        self.modes["profile"].setVisible(bool(graph) and any(t.kind == "image" for _, t in graph.traces()))
+        self.modes["profile"].setVisible(bool(graph) and any(t.kind == "image" and not p.surface for p, t in graph.traces()))
 
     def _show_measures(self) -> None:
         view = self.view
@@ -888,7 +1009,10 @@ class GraphEditor(QWidget):
     def refresh(self) -> None:
         self.view.refresh()
         self._offer_profile()
-        if self.view.cursors.marks:
+        shown = bool(self.view.cursors.marks)
+        if self.view.graph:
+            self.view.cursors.load(self.view.graph)
+        if self.view.cursors.marks or shown:
             self.view.repaint()  # so that the geometry is that of the new data
             self._show_measures()
 

@@ -16,7 +16,7 @@ from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF
 
 from fitthesigma.core.model import Annotation, Axis, Graph, Panel, Trace
-from fitthesigma.plotting import colors, markup
+from fitthesigma.plotting import colors, markup, surface
 from fitthesigma.plotting.source import Series, Source
 from fitthesigma.plotting.ticks import Scale, Tick, make_scale, ticks
 
@@ -38,6 +38,7 @@ class PanelGeometry:
     annotations: dict[str, QRectF] = field(default_factory=dict)
     x_owner: Panel = None  # the panel whose x axis settings apply (shared axes)
     colorbar: QRectF | None = None
+    view: surface.View | None = None  # for surfaces
 
     def to_data(self, point: QPointF, axis: str = "left") -> tuple[float, float]:
         scale = self.right if axis == "right" and self.right else self.left
@@ -46,6 +47,10 @@ class PanelGeometry:
         return float(self.x.value(fx)), float(scale.value(fy))
 
     def to_unit(self, x, y, axis: str = "left"):
+        if self.view:  # a point of the floor
+            fx, fy = np.broadcast_arrays(self.x.fraction(x), self.left.fraction(y))
+            page = self.view.project(np.stack([fx, fy, np.zeros_like(fx)], -1))
+            return page[..., 0], page[..., 1]
         scale = self.right if axis == "right" and self.right else self.left
         return (self.plot.left() + self.x.fraction(x) * self.plot.width(),
                 self.plot.bottom() - scale.fraction(y) * self.plot.height())
@@ -99,7 +104,10 @@ class Figure:
                 if m is not None:
                     origin, step, count = (m.x0, m.dx, m.values.shape[1]) if which == "x" else (
                         m.y0, m.dy, m.values.shape[0])
-                    ends = sorted((origin - step / 2, origin + step * (count - 0.5)))
+                    if panel.surface:  # its corners are the values; an image has cells around them
+                        ends = sorted((origin, origin + step * (count - 1)))
+                    else:
+                        ends = sorted((origin - step / 2, origin + step * (count - 0.5)))
                     lows.append(ends[0])
                     highs.append(ends[1])
                     pad = False
@@ -174,15 +182,8 @@ class Figure:
         steps = np.diff(np.unique(x))
         return float(steps.min()) if len(steps) else 1.0
 
-    def _owner(self, panel: Panel) -> Panel:
-        """With shared x axes, the lowest panel of the column decides."""
-        if not self.graph.share_x:
-            return panel
-        return max((p for p in self.graph.panels if p.column == panel.column), key=lambda p: p.row)
-
     def _scales(self, panel: Panel) -> PanelGeometry:
-        owner = self._owner(panel)
-        members = [p for p in self.graph.panels if p.column == panel.column] if self.graph.share_x else [panel]
+        owner, members = self.graph.x_owner(panel), self.graph.x_group(panel)
         limits = [self._limits(p, "x") for p in members]
         known = [v for v in limits if v[0] is not None]
         low = min((v[0] for v in known), default=None)
@@ -218,6 +219,8 @@ class Figure:
 
     def _measure(self, g: PanelGeometry, width: float, height: float) -> _Axes:
         a = _Axes()
+        if g.panel.surface:  # its axes are inside the panel
+            return a
         if g.x.kind == "name":
             a.ticks["x"], a.slanted = self._names(g.x, width)
         else:
@@ -287,7 +290,7 @@ class Figure:
                 if self._colorbar(p) is not None:
                     side_need = self.font * 1.3 + self._colorbar_text_width(p) + 14 * U
                     right[p.column] = max(right[p.column], side_need + (right[p.column] if g.right else 0))
-                if lowest:
+                if lowest and not p.surface:
                     need = self._tick_length(p.x) + 3 * U + min(self._x_labels_height(a), total_h / 3)
                     if a.labels["x"] or a.ticks["x"][2]:
                         need += self._text(a.labels["x"] or "0").height + 1.5 * U
@@ -346,6 +349,10 @@ class Figure:
 
     def _panel(self, painter: QPainter, g: PanelGeometry) -> None:
         p, plot, axes = g.panel, g.plot, self._axes[g.panel.id]
+        if p.surface:
+            self._surface(painter, g)
+            self._texts(painter, g, axes)
+            return
         painter.save()
         painter.setClipRect(plot)
         for trace in p.traces:
@@ -357,6 +364,11 @@ class Figure:
                 self._trace(painter, g, trace)
         painter.restore()
         self._frame(painter, g, axes)
+        self._texts(painter, g, axes)
+
+    def _texts(self, painter: QPainter, g: PanelGeometry, axes: _Axes) -> None:
+        """What lies around and over the curves of a panel."""
+        p, plot = g.panel, g.plot
         if p.title:
             block = self._text(p.title, 1.1, True)
             painter.setPen(self._color("ink"))
@@ -367,7 +379,8 @@ class Figure:
             block = self._text(p.letter, 1.1, True)
             painter.setPen(self._color("ink"))
             block.draw(painter, plot.left() + 5 * U, plot.top() + 4 * U)
-        self._legend(painter, g)
+        if not p.surface:
+            self._legend(painter, g)
         for annotation in p.annotations:
             self._annotation(painter, g, annotation)
         bar = self._colorbar(p)
@@ -830,6 +843,16 @@ class Figure:
         if trace.contours > 0 and min(rows, cols) >= 2:
             self._contours(painter, g, trace, m, scale)
 
+    def _surface(self, painter, g) -> None:
+        trace = g.panel.surface
+        m = self.source.matrix(trace)
+        if m is None or not m.values.size:
+            return
+        g.view = surface.View(g.panel.azimuth, g.panel.elevation, surface.area(g.plot, self._text("0").height), g.x, g.left,
+                              self._z_scale(trace, m.values))
+        names = [self._axis_label(g.panel, which) for which in ("x", "left")]
+        surface.paint(self, painter, g.view, trace, m, (*names, m.z_label), self.graph.axis_width)
+
     def _contours(self, painter, g, trace, m, scale) -> None:
         import contourpy
 
@@ -845,7 +868,8 @@ class Figure:
                 painter.drawPolyline(polygon(px[ok], py[ok]))
 
     def _colorbar(self, panel: Panel) -> Trace | None:
-        return next((t for t in panel.traces if t.kind == "image" and t.visible and t.colorbar
+        images = [panel.surface] if panel.surface else panel.traces
+        return next((t for t in images if t.kind == "image" and t.visible and t.colorbar
                      and self.source.matrix(t) is not None), None)
 
     def _colorbar_ticks(self, trace, height):

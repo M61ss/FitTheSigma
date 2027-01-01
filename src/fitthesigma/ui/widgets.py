@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMenu,
     QPushButton,
     QSizePolicy,
@@ -27,6 +29,11 @@ from fitthesigma.core.numbers import parse_number
 from fitthesigma.i18n import tr
 from fitthesigma.plotting import colors
 from fitthesigma.ui import icons, theme
+
+
+def being_typed(field: QLineEdit) -> bool:
+    """The project can change by itself, while measuring: that must not erase what a person is typing."""
+    return field.hasFocus() and field.isModified()
 
 
 class NumberEdit(QLineEdit):
@@ -54,6 +61,8 @@ class NumberEdit(QLineEdit):
         return self.value() is not None or (not self.text().strip() and not self.required)
 
     def set_value(self, value: float | None) -> None:
+        if being_typed(self):
+            return
         self._last = value
         self.setText("" if value is None else f"{value:.10g}" if self.kind == "number" else times.write(value, self.kind, 0))
         if self.kind != "number":  # the field is often narrower than a date
@@ -74,6 +83,7 @@ class NumberEdit(QLineEdit):
             self.style().polish(self)
 
     def _commit(self) -> None:
+        self.setModified(False)
         if not self.valid():
             self.set_value(self._last)
         elif self.value() != self._last:
@@ -93,12 +103,15 @@ class TextEdit(QLineEdit):
         self.editingFinished.connect(self._commit)
 
     def set_text(self, text: str) -> None:
+        if being_typed(self):
+            return
         if text != self.text():
             self.setText(text)
             self.setCursorPosition(0)
         self._last = text
 
     def _commit(self) -> None:
+        self.setModified(False)
         if self.text() != self._last:
             self._last = self.text()
             self.committed.emit(self._last)
@@ -202,6 +215,19 @@ class ColorButton(QToolButton):
 
 _COLOR_NAMES = {"c1": "Blue", "c2": "Orange", "c3": "Teal", "c4": "Yellow", "c5": "Pink", "c6": "Green", "c7": "Violet",
                 "c8": "Red", "ink": "Black"}
+
+
+def add_checkable(box: QListWidget, text: str, value: str, on: bool) -> None:
+    item = QListWidgetItem(text)
+    item.setData(Qt.ItemDataRole.UserRole, value)
+    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+    item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+    box.addItem(item)
+
+
+def checked_items(box: QListWidget) -> list[str]:
+    items = [box.item(i) for i in range(box.count())]
+    return [i.data(Qt.ItemDataRole.UserRole) for i in items if i.checkState() == Qt.CheckState.Checked]
 
 
 class Section(QWidget):

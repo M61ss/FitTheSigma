@@ -298,3 +298,58 @@ def test_stacking_multiplies_on_a_logarithmic_axis():
     assert s.sy[0] == pytest.approx(0.1 * step)
     with pytest.raises(FitTheSigmaError):
         sp.style(graph, 0, factor=0)
+
+
+def test_changing_x_hides_the_old_fits(sp):
+    sp.add_column("Data", "t2", formula="t^2")
+    g = sp.plot("Data", "t", "V")
+    sp.fit("Data", "t", "V", "line", graph=g, residuals=True)
+    sp.view(g, 0, x=(1, 2))
+    sp.against(g, "Data", "t2")
+    graph = sp.project.graphs[0]
+    data, fit = graph.panels[0].traces
+    assert data.x == sp.project.tables[0].column("t2").id
+    assert not fit.visible and not graph.panels[1].traces[0].visible
+    assert graph.panels[0].x.min is None
+    sp.against(g, "Data", None)
+    assert graph.panels[0].traces[0].x == ""
+    sp.new_table("Other", {"a": [1]})
+    with pytest.raises(FitTheSigmaError, match="no curve of table"):
+        sp.against(g, "Other", "a")
+
+
+def test_cursors_are_kept_with_the_graph(sp, tmp_path):
+    g = sp.plot("Data", "t", "V")
+    sp.plot_function("x^2", g)
+    steps = len(sp.project._undo)
+    sp.cursor(g, "B", 0, x=5.0)
+    sp.cursor(g, "A", 1, x=2.5)
+    assert len(sp.project._undo) == steps and sp.project.dirty
+    a, b = sp.project.graphs[0].cursors
+    assert (a.letter, a.row, a.x) == ("A", -1, 2.5)
+    assert b.row >= 0 and abs(b.x - 5) < 0.11
+    sp.save(tmp_path / "p.sigma")
+    other = Session()
+    other.open(tmp_path / "p.sigma")
+    assert other.project.graphs[0].cursors == [a, b]
+    sp.cursor(g, "A", None)
+    assert [c.letter for c in sp.project.graphs[0].cursors] == ["B"]
+    for letter, trace, x in (("C", 0, 1.0), ("A", 1, float("nan"))):
+        with pytest.raises(FitTheSigmaError):
+            sp.cursor(g, letter, trace, x)
+
+
+def test_groups_from_a_column_or_from_several(sp):
+    sp.new_table("Long", {"who": ["a", "a", "b", "b", "b", "", "a"], "n": [2, 2, 1, 1, 1, np.nan, 2], "v (m)": [1.0, 2, 4, 5, 6, 99, 50]})
+    sp.exclude("Long", [6])
+    sp.new_table("Wide", {"a (m)": [1.0, 2, np.nan], "b (m)": [4.0, 5, 6]})
+    by_name, by_column = sp.analyze("anova", "Long", "who", "v"), sp.analyze("anova", "Wide", None, ["a", "b"])
+    assert by_name.numbers == by_column.numbers and by_name.numbers["Points"] == 5
+    table = sp.project.by_name("tables", by_name.table)
+    assert list(table.column("Group").values) == ["b"] and table.column("Difference of the means").unit == "m"
+    assert sp.analyze("anova", "Long", "n", "v").numbers["Groups"] == 2
+    for arguments in (("Long", "who", ["v", "n"]), ("Long", None, ["who"]), ("Long", None, [])):
+        with pytest.raises(FitTheSigmaError):
+            sp.analyze("anova", *arguments)
+    with pytest.raises(FitTheSigmaError, match="one column at a time"):
+        sp.analyze("smooth", "Long", None, ["v", "n"])

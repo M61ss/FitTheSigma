@@ -6,16 +6,19 @@ import time
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
+from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from fitthesigma import i18n
 from fitthesigma.analysis import report
 from fitthesigma.app import Application
-from fitthesigma.ui import dialogs, recovery
+from fitthesigma.io import instruments
+from fitthesigma.ui import dialogs, measuring, recovery
+from fitthesigma.ui.columns import pack, unpack
 from fitthesigma.ui.settings import Settings
+from test_instruments import answering, sending, server
 
 Key, Mod, Left = Qt.Key, Qt.KeyboardModifier, Qt.MouseButton.LeftButton
 
@@ -551,7 +554,7 @@ def test_fit_many_dialog(window):
     window.fit_panel.model.set_value("line")
     window.fit_panel._model_changed()
     d = dialogs.FitManyDialog(window.ctx, window.fit_panel, window)
-    assert dialogs._checked(d.y) == ["a", "b", "c"]
+    assert dialogs.checked_items(d.y) == ["a", "b", "c"]
     d.y.item(2).setCheckState(Qt.CheckState.Unchecked)
     d.shared.item(0).setCheckState(Qt.CheckState.Checked)
     d.accept()
@@ -867,3 +870,320 @@ def test_analysis_part_of_the_self_test(application, tmp_path):
 
     _self_test_analysis(application.ctx.session, tmp_path)
     assert (tmp_path / "matrix.pdf").stat().st_size > 1000
+
+
+# columns dropped on a graph
+
+
+def drop_columns(window, view, editor, names, position, accepted=True):
+    """Carry columns from a table to a place on the graph, and let them go."""
+    columns = editor.table.columns
+    mime = pack(editor.table, [c for c in columns if c.name in names])
+    copy, left = Qt.DropAction.CopyAction, Qt.MouseButton.LeftButton
+    for event in (QDragEnterEvent(position, copy, mime, left, Mod.NoModifier), QDragMoveEvent(position, copy, mime, left, Mod.NoModifier)):
+        QApplication.sendEvent(view, event)
+    assert event.isAccepted() is accepted
+    text = view._drop[1] if view._drop else ""
+    view.grab()  # with the hint on
+    if accepted:
+        QApplication.sendEvent(view, QDropEvent(QPointF(position), copy, mime, left, Mod.NoModifier))
+        settle(window)
+        view.grab()
+    assert view._drop is None or not accepted
+    return text
+
+
+def graph_with_spare_columns(window):
+    x = np.arange(6.0)
+    window.session.new_table("Data", {"x": x, "y": 2 * x, "z": 3 * x, "w": x**2})
+    window.session.plot("Data", "x", "y", "line")
+    window.open_first()
+    settle(window)
+    view = window.workspace.editor(window.ctx.item_id).view
+    view.grab()
+    return view, window.workspace.editor(window.ctx.project.tables[0].id)
+
+
+def test_columns_dropped_on_a_graph_follow_its_x_and_its_look(window):
+    view, editor = graph_with_spare_columns(window)
+    assert drop_columns(window, view, editor, ["z", "w"], at(view, 2, 5)) == "Add to this graph"
+    traces, ids = view.graph.panels[0].traces, [c.id for c in editor.table.columns]
+    assert [t.y for t in traces] == ids[1:] and {t.x for t in traces} == {ids[0]}
+    assert {(t.line, t.marker) for t in traces} == {("solid", "none")}
+    assert window.ctx.item is view.graph
+    window.undo()
+    assert len(view.graph.panels[0].traces) == 1
+
+
+def test_columns_dropped_beside_the_panel_get_their_own_axis(window):
+    view, editor = graph_with_spare_columns(window)
+    plot = view._rect_to_widget(view.geometry_list[0].plot)
+    beside = QPointF(plot.right() + 15, plot.center().y()).toPoint()
+    assert drop_columns(window, view, editor, ["w"], beside) == "Add with an axis on the right"
+    assert [t.axis for t in view.graph.panels[0].traces] == ["left", "right"]
+
+
+def test_a_column_dropped_on_the_axis_becomes_x(window):
+    view, editor = graph_with_spare_columns(window)
+    window.session.fit("Data", "x", "y", "line", graph=view.graph.name)
+    settle(window)
+    view.grab()
+    plot = view._rect_to_widget(view.geometry_list[0].plot)
+    below = QPointF(plot.center().x(), plot.bottom() + 15).toPoint()
+    assert drop_columns(window, view, editor, ["w"], below) == "Use w as x"
+    data, fit = view.graph.panels[0].traces
+    assert data.x == editor.table.columns[3].id and not fit.visible
+    drop_columns(window, view, editor, ["w"], QPoint(2, 2), accepted=False)
+
+
+def test_files_dropped_on_a_graph_still_reach_the_window(window, tmp_path):
+    view, _ = graph_with_spare_columns(window)
+    path = tmp_path / "more.csv"
+    path.write_text("a,b\n1,2\n3,4\n")
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(path))])
+    where, copy, left = at(view, 2, 5), Qt.DropAction.CopyAction, Qt.MouseButton.LeftButton
+    enter = QDragEnterEvent(where, copy, mime, left, Mod.NoModifier)
+    QApplication.sendEvent(view, enter)
+    assert enter.isAccepted()
+    QApplication.sendEvent(view, QDropEvent(QPointF(where), copy, mime, left, Mod.NoModifier))
+    assert [t.name for t in window.ctx.project.tables] == ["Data", "more"]
+
+
+def test_headings_are_dragged_only_when_selected(window, monkeypatch):
+    _, editor = graph_with_spare_columns(window)
+    started = []
+    monkeypatch.setattr("fitthesigma.ui.table_editor.QDrag.exec", lambda self, *_: started.append(unpack(window.ctx, self.mimeData())))
+    header = editor.grid.horizontalHeader()
+    middle = [QPoint(header.sectionViewportPosition(i) + header.sectionSize(i) // 2, 20) for i in range(4)]
+    for first in (False, True):  # the first time the column gets selected, the second it is taken along
+        QTest.mousePress(header.viewport(), Left, Mod.NoModifier, middle[1])
+        QTest.mouseMove(header.viewport(), middle[1] + QPoint(4, 4))
+        QTest.mouseMove(header.viewport(), middle[1] + QPoint(15, 15))
+        QTest.mouseRelease(header.viewport(), Left, Mod.NoModifier, middle[1] + QPoint(15, 15))
+        assert len(started) == first and editor.selected_columns() == [1]
+    assert started[0][1] == [1]
+    editor.grid.selectAll()
+    QTest.mouseClick(header.viewport(), Left, Mod.NoModifier, middle[2])
+    assert editor.selected_columns() == [2], "a click on a selected column selects that one"
+
+
+# cursors in the project
+
+
+def test_cursors_come_back_with_the_project(window, tmp_path, monkeypatch):
+    view = line_graph(window)
+    cursors_on(window, view, (2, 5), (6, 13))
+    assert window.isWindowModified()
+    window.session.style(view.graph.name, 0, color="c3")
+    QTest.keyClick(view, Key.Key_Right)
+    window.undo()
+    settle(window)
+    assert [c.x for c in view.graph.cursors] == [2, 7], "undo does not move cursors"
+    window.session.save(tmp_path / "c.sigma")
+    assert window.load_project(tmp_path / "c.sigma")
+    settle(window)
+    QApplication.processEvents()
+    editor = window.workspace.editor(window.ctx.item_id)
+    assert editor.view is not view
+    assert editor.measures.isVisible() and "Δx = 5" in editor.report.text()
+    editor._close_cursors()
+    assert editor.view.graph.cursors == []
+
+
+def test_groups_are_chosen_in_the_analysis_panel(window):
+    table_editor(window, who=["a", "b"] * 5, v=np.arange(10.0), w=np.arange(10.0) ** 2, s=np.ones(10))
+    window.session.column("Data", "v", uncertainty="s")
+    settle(window)
+    panel, picker = window.analysis, window.analysis.picker
+    panel.choose("anova")
+    who = window.ctx.project.tables[0].columns[0]
+    assert picker.x.currentData() == who.id and not picker.form.isRowVisible(picker.range_row)
+    panel.calculate()
+    settle(window)
+    assert "Groups" in panel.outcome.text() and window.ctx.item.columns[0].name == "Group"
+    window.open_item(window.ctx.project.tables[0].id)
+    settle(window)
+    picker.x.set_value(None)
+    picker._show_groups()
+    assert picker.form.isRowVisible(picker.columns) and not picker.form.isRowVisible(picker.y)
+    assert picker.names() == ("Data", None, ["v", "w"]), "uncertainties are not groups"
+    panel.calculate()
+    settle(window)
+    assert panel.text.startswith("Compare groups (ANOVA), v, w")
+    panel.choose("smooth")
+    assert picker.form.isRowVisible(picker.range_row) and picker.x.findText("who") < 0
+
+
+def test_a_surface_is_turned_with_mouse_and_keys(window):
+    window.session.new_matrix("M", np.add.outer(np.arange(8.0), np.arange(9.0)))
+    window.open_item(window.ctx.project.matrices[0].id)
+    settle(window)
+    window.workspace.editor(window.ctx.item_id).plot(surface=True)
+    settle(window)
+    editor = window.workspace.editor(window.ctx.item_id)
+    view, panel = editor.view, window.ctx.item.panels[0]
+    view.grab()
+    assert not editor.modes["profile"].isVisible()
+    steps, texts = len(window.ctx.project._undo), []
+    view.hovered.connect(texts.append)
+    center = view._rect_to_widget(view.geometry_list[0].plot).center().toPoint()
+    QTest.mouseMove(view, center)
+    assert texts[-1].startswith("x = ") and "z = " in texts[-1]
+    for mode in ("zoom", "range", "exclude", "cursors", "pan"):  # no tool has a meaning here: dragging always turns
+        editor.set_mode(mode)
+        drag(view, center, center + QPoint(-60, 30))
+        view.grab()
+    assert panel.azimuth != -60 and panel.elevation > 30
+    drag(view, center, center + QPoint(0, 2000))
+    assert panel.elevation == 90 and len(window.ctx.project._undo) == steps
+    QTest.keyClick(view, Key.Key_Down)
+    assert panel.elevation == 85
+    settle(window)
+    page = window.properties.graph_page
+    page.elevation.setText("20")
+    page.elevation.editingFinished.emit()
+    settle(window)
+    assert window.ctx.item.panels[0].elevation == 20
+    QTest.mouseDClick(view, Left, Mod.NoModifier, center)
+    assert (window.ctx.item.panels[0].azimuth, window.ctx.item.panels[0].elevation) == (-60, 30)
+    page.surface.chosen.emit(False)
+    settle(window)
+    view.grab()
+    assert view.geometry_list[0].view is None and editor.modes["profile"].isVisible()
+
+
+# measuring
+
+
+def measure(window, port, question="READ?", interval=0.02, name="Run", plot=True):
+    window.ctx.recorder.start(instruments.Listener(f"socket://127.0.0.1:{port}", question=question, interval=interval), name, plot)
+
+
+def wait_until(condition, seconds=8.0):
+    end = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < end, "nothing happened"
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
+def test_measuring_fills_a_table_and_a_graph(window, messages):
+    recorder = window.ctx.recorder
+    with server(answering) as port:
+        assert not window.measure_bar.isVisible()
+        measure(window, port)
+        wait_until(lambda: recorder.rows > 30)
+        assert window.measure_bar.isVisible() and "Run" in window.measure_bar.text.text()
+        QTest.mouseClick(window.measure_bar.stop, Left)
+    project = window.ctx.project
+    assert not recorder.running and not window.measure_bar.isVisible() and messages == []
+    table = project.tables[0]
+    assert [c.label for c in table.columns] == ["t (s)", "y1", "y2"]
+    assert list(table.columns[1].values) == list(range(1, recorder.rows + 1))
+    assert len(project.graphs[0].panels[0].traces) == 2 and window.workspace.count() == 2
+    assert "rows measured" in window.session.history[-1]
+    window.undo()
+    assert project.tables == project.graphs == []
+
+
+def test_work_goes_on_while_measuring(window, messages):
+    """What is being typed and the changes undone have nothing to do with the rows that arrive."""
+    recorder = window.ctx.recorder
+    with server(answering) as port:
+        measure(window, port)
+        wait_until(lambda: recorder.rows > 5)
+        window.show_tool(window.properties)
+        window.ctx.select(item=recorder.table_id, columns=[recorder.columns[1]])
+        settle(window)
+        unit = window.properties.pages[type(recorder.table)].unit
+        window.activateWindow()
+        unit.setFocus()
+        wait_until(unit.hasFocus)
+        QTest.keyClicks(unit, "mV")
+        rows = recorder.rows
+        wait_until(lambda: recorder.rows > rows + 20)
+        assert unit.text() == "mV"
+        QTest.keyClick(unit, Key.Key_Return)
+        settle(window)
+        assert recorder.table.columns[1].unit == "mV"
+        rows = recorder.rows
+        window.undo()
+        assert recorder.table.columns[1].unit == "" and recorder.table.rows >= rows
+        window.session.rename("Run", "Renamed")
+        window.session.delete_columns("Renamed", ["y2"])
+        rows = recorder.rows
+        wait_until(lambda: recorder.rows > rows + 5)
+        assert recorder.running and recorder.table.name == "Renamed" and len(recorder.table.columns) == 2
+        window.session.delete("Renamed")
+        wait_until(lambda: not recorder.running)
+    assert len(messages) == 1 and "gone" in messages[0][1]
+
+
+def test_measuring_goes_on_when_the_theme_changes(application):
+    recorder = application.ctx.recorder
+    with server(answering) as port:
+        measure(application.window, port)
+        wait_until(lambda: recorder.rows > 5)
+        application.settings["theme"] = "dark"
+        application.rebuild()
+        rows = recorder.rows
+        wait_until(lambda: recorder.rows > rows + 5)
+        assert application.window.measure_bar.isVisible()
+        recorder.stop()
+        assert not application.window.measure_bar.isVisible()
+
+
+def test_a_measurement_that_fails_says_why(window, messages, monkeypatch):
+    from fitthesigma.ui import recorder as module
+
+    recorder = window.ctx.recorder
+    recorder.start(instruments.Listener("COM_NOT_THERE"), "Run")
+    wait_until(lambda: not recorder.running)
+    assert "cannot be opened" in messages.pop()[1]
+    monkeypatch.setattr(module, "SILENCE", 0.8)
+    with server(sending(b"hello\n", b"ready\n")) as port:
+        measure(window, port, question="")
+        wait_until(lambda: messages)
+        assert '"ready"' in messages.pop()[1]
+        recorder.stop()
+    with server(lambda c: time.sleep(1)) as port:
+        measure(window, port, question="")
+        wait_until(lambda: messages)
+        assert "Nothing arrives" in messages.pop()[1]
+        window.new_project()
+        assert not recorder.running
+    assert window.ctx.project.tables == []
+
+
+def test_instrument_dialog(window, monkeypatch):
+    monkeypatch.setattr(instruments, "serial_ports", lambda: [("COM7", "Arduino Uno")])
+    monkeypatch.setattr(instruments, "visa_instruments", lambda: ["USB0::1::2::INSTR"])
+    started = []
+    monkeypatch.setattr(window.ctx.recorder, "start", lambda *a: started.append(a))
+    dialog = measuring.InstrumentDialog(window.ctx, window)
+    assert dialog.chosen() == "COM7" and dialog.form.isRowVisible(dialog.baud) and not dialog.form.isRowVisible(dialog.interval)
+    dialog.search()
+    assert dialog.chosen() == "COM7" and dialog.address.count() == 2
+    dialog.address.setCurrentIndex(1)
+    assert dialog.chosen() == "USB0::1::2::INSTR" and not dialog.form.isRowVisible(dialog.baud)
+    dialog.question.setText("READ?")
+    dialog.interval.set_value(None)
+    dialog.accept()
+    assert not started and dialog.problem.text()
+    dialog.interval.set_value(0.5)
+    dialog.accept()
+    listener, name, plot = started[0]
+    assert (listener.settings[0], listener.question, listener.interval, name, plot) == (
+        "USB0::1::2::INSTR", "READ?", 0.5, "Measurement", True)
+    again = measuring.InstrumentDialog(window.ctx, window)
+    assert again.chosen() == "USB0::1::2::INSTR" and again.question.text() == "READ?"
+
+
+def test_a_refused_name_goes_back_while_renaming(window, messages):
+    table_editor(window, x=[1.0])
+    tree = window.browser.tree
+    node = tree.topLevelItem(0).child(0)
+    node.setText(0, "")
+    settle(window)
+    assert messages and tree.topLevelItem(0).child(0).text(0) == "Data"
