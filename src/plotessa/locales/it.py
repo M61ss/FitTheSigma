@@ -186,6 +186,11 @@ CATALOG: dict[str, str] = {
     "igor2, each under its own licence.":
         "Software libero e open source con licenza MIT. Usa Qt, NumPy, SciPy, h5py, openpyxl, Pillow, contourpy e igor2, "
         "ciascuno con la propria licenza.",
+    "Qt is © The Qt Company Ltd. and other contributors. Qt and igor2 are under the GNU LGPL, version 3: its text, and that "
+    "of the GNU GPL, are among the licences.":
+        "Qt è © The Qt Company Ltd. e altri contributori. Qt e igor2 sono sotto la GNU LGPL, versione 3: il suo testo e quello "
+        "della GNU GPL sono tra le licenze.",
+    "Licences": "Licenze",
     # Tables
     "Add a column calculated from the others": "Aggiungi una colonna calcolata dalle altre",
     "Add an empty column": "Aggiungi una colonna vuota",

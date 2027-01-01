@@ -61,5 +61,5 @@ start, how the code is organised, and how to add a function, a format or a langu
 
 [MIT](LICENSE). The packages include other software listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Plotessa is an independent project, not affiliated with WaveMetrics. Igor Pro is their trademark, named here only
-because its files can be opened.
+Plotessa is an independent project. Excel, MATLAB, Igor Pro and the other products named here are trademarks of their
+owners, who have no part in it: they are named only to say which files can be opened.

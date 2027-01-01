@@ -24,6 +24,7 @@ SHOTS = [("pendulum", 0, "light", "fit_panel"), ("spectrum", 2, "dark", "fit_pan
 
 
 def main() -> None:
+    (ROOT / "docs" / "images").mkdir(exist_ok=True)
     qt = QApplication([])
     settings = Settings()
     settings["language"], settings["theme"] = "en", "light"

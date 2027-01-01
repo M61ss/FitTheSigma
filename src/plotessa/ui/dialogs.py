@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QKeySequence, QPainter
+from PySide6.QtCore import QRectF, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -28,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from plotessa import APP_NAME, __version__
+from plotessa import APP_NAME, REPOSITORY, __version__
 from plotessa.analysis import models
 from plotessa.analysis.matrices import GRID_METHODS
 from plotessa.core import times
@@ -755,5 +756,17 @@ class AboutDialog(Dialog):
         self.insert(label(tr("Version {v}", v=__version__), "muted"))
         self.insert(label(tr("Free and open-source software under the MIT licence. It uses Qt, NumPy, SciPy, h5py, openpyxl, "
                              "Pillow, contourpy and igor2, each under its own licence.")))
+        self.insert(label(tr("Qt is © The Qt Company Ltd. and other contributors. Qt and igor2 are under the GNU LGPL, version 3: "
+                             "its text, and that of the GNU GPL, are among the licences.")))
+        licences = button(tr("Licences"), lambda: QDesktopServices.openUrl(licences_place()))
+        self.buttons.addButton(licences, QDialogButtonBox.ButtonRole.HelpRole)
+
+
+def licences_place() -> QUrl:
+    """The folder with the licence texts in the packaged app, otherwise the page that lists them."""
+    folder = Path(getattr(sys, "_MEIPASS", "")) / "licenses"
+    if hasattr(sys, "_MEIPASS") and folder.is_dir():
+        return QUrl.fromLocalFile(str(folder))
+    return QUrl(f"{REPOSITORY}/blob/main/THIRD_PARTY_NOTICES.md")
 
 
