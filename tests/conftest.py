@@ -18,5 +18,5 @@ def app():
 @pytest.fixture(autouse=True)
 def separate_settings(tmp_path):
     """Keep tests away from the preferences and recovery files of an installed copy."""
-    os.environ["PLOTESSA_CONFIG_DIR"] = str(tmp_path / "config")
+    os.environ["FITTHESIGMA_CONFIG_DIR"] = str(tmp_path / "config")
     yield

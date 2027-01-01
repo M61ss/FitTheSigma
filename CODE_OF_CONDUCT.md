@@ -17,7 +17,7 @@ your experience, age, background, identity, disability, religion or nationality.
 - Continuing after being asked to stop.
 
 **If something happens**, write privately to the maintainers through the
-[private report form](https://github.com/M61ss/Plotessa/security/advisories/new) and begin the title with "Conduct".
+[private report form](https://github.com/M61ss/FitTheSigma/security/advisories/new) and begin the title with "Conduct".
 Reports stay confidential. Maintainers may edit or remove contributions, give a warning, or exclude someone for a time or
 for good, in proportion to what happened. A maintainer involved in a report does not judge it.
 

@@ -11,11 +11,11 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
-from plotessa import i18n
-from plotessa.analysis import report
-from plotessa.app import Application
-from plotessa.ui import dialogs, recovery
-from plotessa.ui.settings import Settings
+from fitthesigma import i18n
+from fitthesigma.analysis import report
+from fitthesigma.app import Application
+from fitthesigma.ui import dialogs, recovery
+from fitthesigma.ui.settings import Settings
 
 Key, Mod, Left = Qt.Key, Qt.KeyboardModifier, Qt.MouseButton.LeftButton
 
@@ -157,7 +157,7 @@ def test_plot_button_uses_the_selection(window):
 def test_menus_of_a_table(window, monkeypatch):
     editor = table_editor(window, x=[3, 1, 2], y=[4, 5, 6])
     shown = []
-    monkeypatch.setattr("plotessa.ui.table_editor.popup", lambda menu, _: shown.append(menu))
+    monkeypatch.setattr("fitthesigma.ui.table_editor.popup", lambda menu, _: shown.append(menu))
     header = editor.grid.horizontalHeader()
     editor._column_menu(QPoint(header.sectionViewportPosition(0) + 5, 5))
     next(a for a in shown[-1].actions() if a.text() == "Sort ascending").trigger()
@@ -385,7 +385,7 @@ def test_problems_are_messages(window, messages):
 
 
 def test_every_operation_has_a_working_form(window):
-    from plotessa.analysis.operations import OPERATIONS
+    from fitthesigma.analysis.operations import OPERATIONS
 
     x = np.arange(0, 10, 0.05)
     window.session.new_table("Data", {"x": x, "y": 2 + np.sin(3 * x), "z": 2.1 + np.sin(3 * x + 0.5), "s": np.full(len(x), 0.1)})
@@ -466,11 +466,11 @@ def test_script_from_history_repeats_the_work(window):
 
 def test_save_open_and_failed_open(window, tmp_path, monkeypatch, messages):
     line_graph(window)
-    path = tmp_path / "work.plotessa"
+    path = tmp_path / "work.sigma"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(path), ""))
     assert window.save()
     assert not window.ctx.project.dirty and window.ctx.settings["recent"][0] == str(path)
-    broken = tmp_path / "broken.plotessa"
+    broken = tmp_path / "broken.sigma"
     broken.write_bytes(b"nothing")
     assert not window.load_project(broken)
     assert messages[-1][0] == "error"
@@ -507,17 +507,17 @@ def test_recovery_after_a_crash(window, tmp_path):
     line_graph(window)
     recovery.write(window.ctx.project)
     recovery.wait()
-    own = next(recovery.folder().glob("*.plotessa"))
+    own = next(recovery.folder().glob("*.sigma"))
     assert recovery.abandoned() == [], "the running copy is not offered"
-    crashed = own.with_name("999999999.plotessa")
+    crashed = own.with_name("999999999.sigma")
     own.rename(crashed)
-    crashed.with_suffix(".json").write_text(json.dumps({"path": str(tmp_path / "lost.plotessa"), "time": 1.0}))
+    crashed.with_suffix(".json").write_text(json.dumps({"path": str(tmp_path / "lost.sigma"), "time": 1.0}))
     (copy, original, when), = recovery.abandoned()
     window.ctx.project.dirty = False
     window.new_project()
     window.recover(copy, original)
     assert window.ctx.project.graphs and window.ctx.project.dirty
-    assert window.ctx.project.path == tmp_path / "lost.plotessa"
+    assert window.ctx.project.path == tmp_path / "lost.sigma"
     assert not crashed.exists()
 
 
@@ -690,7 +690,7 @@ def test_stacking_and_simulated_errors_from_the_window(window, monkeypatch):
 
 
 def test_menus_beside_the_last_column_and_on_an_empty_table(window, monkeypatch):
-    from plotessa.ui import table_editor as module
+    from fitthesigma.ui import table_editor as module
 
     shown = []
     monkeypatch.setattr(module, "popup", lambda menu, position: shown.append(menu))
@@ -857,13 +857,13 @@ def test_every_matrix_operation_from_the_panel(window, messages):
 
 
 def matrix_operations():
-    from plotessa.analysis.matrices import MATRIX_OPERATIONS
+    from fitthesigma.analysis.matrices import MATRIX_OPERATIONS
 
     return list(MATRIX_OPERATIONS)
 
 
 def test_analysis_part_of_the_self_test(application, tmp_path):
-    from plotessa.app import _self_test_analysis
+    from fitthesigma.app import _self_test_analysis
 
     _self_test_analysis(application.ctx.session, tmp_path)
     assert (tmp_path / "matrix.pdf").stat().st_size > 1000

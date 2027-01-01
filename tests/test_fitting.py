@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from plotessa.analysis import fitting, models
-from plotessa.analysis.fitting import FitError, band, fit
+from fitthesigma.analysis import fitting, models
+from fitthesigma.analysis.fitting import FitError, band, fit
 
 
 def test_nist_misra1a():

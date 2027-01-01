@@ -14,7 +14,7 @@ welcome. Please write in English. Everyone is expected to follow the [code of co
 
 ## Reporting a problem
 
-[Open an issue](https://github.com/M61ss/Plotessa/issues/new/choose) with the steps to repeat it and, if you
+[Open an issue](https://github.com/M61ss/FitTheSigma/issues/new/choose) with the steps to repeat it and, if you
 can, a small file that shows it. Issues are public: remove private data first. Report security problems
 [privately](SECURITY.md).
 
@@ -26,8 +26,8 @@ fixes need no issue.
 You need Git and Python 3.11 or later.
 
 ```sh
-git clone https://github.com/M61ss/Plotessa.git
-cd Plotessa
+git clone https://github.com/M61ss/FitTheSigma.git
+cd FitTheSigma
 python -m venv .venv
 ```
 
@@ -35,7 +35,7 @@ Activate the environment with `.venv\Scripts\activate` on Windows or `source .ve
 
 ```sh
 pip install -e .[dev]
-python -m plotessa          # start the app
+python -m fitthesigma          # start the app
 python -m pytest -n auto          # run the tests, about 10 seconds
 ruff check src tests packaging docs
 ```
@@ -45,7 +45,7 @@ On Linux, Qt may also need `libegl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0`.
 ## How the code is organised
 
 ```
-src/plotessa/
+src/fitthesigma/
   core/       data model, formulas, undo, project files. No Qt, no interface
   analysis/   fit functions, least squares, operations, results in words
   io/         reading and writing data files
@@ -79,7 +79,7 @@ Operations on matrices work the same way, in `analysis/matrices.py`.
 `FILTERS` (the file dialog) and in `read` (which reader to use). Never load formats that can run code, such as pickle. Add a test that writes and reads a small file.
 
 **A command.** Add a method with `@command("Undo label")` to `Session`. Take names, not internal ids, so that the line in
-the history can be read and run again. Raise `PlotessaError` with a sentence that says what to do.
+the history can be read and run again. Raise `FitTheSigmaError` with a sentence that says what to do.
 
 **A language.** Copy `locales/it.py`, translate the values, and add the language to `LANGUAGES` in `i18n.py`.
 
@@ -93,7 +93,7 @@ the history can be read and run again. Raise `PlotessaError` with a sentence tha
   interface translates them.
 - Arrays in the model are read-only and are replaced, never changed in place: undo shares them.
 - New dependencies need a good reason, and a licence compatible with distribution of the app. List them in
-  `THIRD_PARTY_NOTICES.md` and in `packaging/plotessa.spec`. Nothing under the GPL can go into the packages: `build.py` checks
+  `THIRD_PARTY_NOTICES.md` and in `packaging/fitthesigma.spec`. Nothing under the GPL can go into the packages: `build.py` checks
   their contents.
 - Ideas from other programs are fine. Do not copy their code, texts, icons or documentation.
 
@@ -121,7 +121,7 @@ AI tools may be used, but you answer for what you submit: read it, run it, and b
 
 For maintainers:
 
-1. Set `__version__` in `src/plotessa/__init__.py`, following [semantic versioning](https://semver.org).
+1. Set `__version__` in `src/fitthesigma/__init__.py`, following [semantic versioning](https://semver.org).
 2. In `CHANGELOG.md`, move *Unreleased* to a heading `## [X.Y.Z] - YYYY-MM-DD`.
 3. Merge to `main`, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
 4. The *Release* workflow tests, builds the three packages, runs each one, and prepares a draft release.

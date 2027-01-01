@@ -5,9 +5,9 @@ import sys
 import numpy as np
 import pytest
 
-from plotessa.core.errors import PlotessaError
-from plotessa.core.model import to_dict
-from plotessa.session import Session
+from fitthesigma.core.errors import FitTheSigmaError
+from fitthesigma.core.model import to_dict
+from fitthesigma.session import Session
 
 
 @pytest.fixture
@@ -72,7 +72,7 @@ def test_failed_commands_leave_no_trace(sp):
     for action in (lambda: sp.plot("Data", "t", "nope"), lambda: sp.fit("Data", "t", "V", "gauss", hold={"q": 1}),
                    lambda: sp.column("Data", "V", formula="1 +"), lambda: sp.style("nope"),
                    lambda: sp.column("Data", "V", color="red"), lambda: sp.rename("Data", " ")):
-        with pytest.raises(PlotessaError):
+        with pytest.raises(FitTheSigmaError):
             action()
     assert shape(sp) == before and sp.history == history
 
@@ -114,10 +114,10 @@ def test_cells(sp):
     sp.set_cells("Data", 60, 2, [["a", "1"], ["b"]])
     t = sp.project.tables[0]
     assert t.rows == 62 and t.columns[2].is_text and not t.columns[3].is_text
-    with pytest.raises(PlotessaError, match="not a number"):
+    with pytest.raises(FitTheSigmaError, match="not a number"):
         sp.set_cells("Data", 0, 0, [["abc"]])
     sp.add_column("Data", "f", formula="t*2")
-    with pytest.raises(PlotessaError, match="formula"):
+    with pytest.raises(FitTheSigmaError, match="formula"):
         sp.set_cells("Data", 0, 4, [["1"]])
 
 
@@ -139,7 +139,7 @@ def test_layout_and_panels(sp):
     sp.layout(g, 2, 2)
     assert len(sp.project.graphs[0].panels) == 4 and sp.project.graphs[0].panels[0].traces
     sp.plot("Data", "t", "V", graph=g, panel=3)
-    with pytest.raises(PlotessaError):
+    with pytest.raises(FitTheSigmaError):
         sp.layout(g, 1, 1)
     sp.layout(g, 1, 2)
     assert [len(p.traces) for p in sp.project.graphs[0].panels] == [1, 1]
@@ -175,7 +175,7 @@ def test_matrix_profile_and_plot(sp):
 def test_export_without_an_application(tmp_path):
     """Using the package from a plain Python script must not crash."""
 
-    code = ("from plotessa.session import Session; s = Session(); s.new_table('T', {'x': [1, 2], 'y': [1, 2]});"
+    code = ("from fitthesigma.session import Session; s = Session(); s.new_table('T', {'x': [1, 2], 'y': [1, 2]});"
             f"s.export(s.plot('T', 'x', 'y'), {str(tmp_path / 'a.pdf')!r})")
     subprocess.run([sys.executable, "-c", code], check=True, timeout=60,
                    env={**os.environ, "PYTHONPATH": "src"})
@@ -186,9 +186,9 @@ def test_save_open_export(sp, tmp_path):
     g = sp.plot("Data", "t", "V")
     sp.fit("Data", "t", "V", graph=g)
     before = shape(sp)
-    sp.save(tmp_path / "p.plotessa")
+    sp.save(tmp_path / "p.sigma")
     other = Session()
-    other.open(tmp_path / "p.plotessa")
+    other.open(tmp_path / "p.sigma")
     assert shape(other) == before and not other.outdated(other.project.fits[0])
     other.export(g, tmp_path / "f.pdf")
     other.export("Data", tmp_path / "d.csv")
@@ -199,7 +199,7 @@ def test_group_is_one_undo_step_and_fails_as_a_whole():
     sp = Session()
     sp.new_table("T", {"x": [1, 2, 3], "y": [1, 2, 3]})
     history = len(sp.history)
-    with pytest.raises(PlotessaError), sp.group("Both"):
+    with pytest.raises(FitTheSigmaError), sp.group("Both"):
         sp.plot("T", "x", "y")
         sp.fit("T", "x", "no such column", "line")
     assert sp.project.graphs == [] and len(sp.history) == history
@@ -247,7 +247,7 @@ def test_fit_many_with_summary_and_graph():
 def test_fit_many_names_the_curve_that_failed():
     sp = Session()
     sp.new_table("T", {"x": [1, 2, 3], "a": [1, 2, 3], "b": [np.nan] * 3})
-    with pytest.raises(PlotessaError, match='The fit of "b" failed'):
+    with pytest.raises(FitTheSigmaError, match='The fit of "b" failed'):
         sp.fit_many("T", "x", ["a", "b"])
     assert sp.project.fits == []
 
@@ -296,5 +296,5 @@ def test_stacking_multiplies_on_a_logarithmic_axis():
     assert [t.factor for t in traces] == pytest.approx([1, step, step**2]) and step > 1
     s = sp.source.series(traces[1])
     assert s.sy[0] == pytest.approx(0.1 * step)
-    with pytest.raises(PlotessaError):
+    with pytest.raises(FitTheSigmaError):
         sp.style(graph, 0, factor=0)

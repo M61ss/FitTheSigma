@@ -8,12 +8,12 @@ import zipfile
 import numpy as np
 import pytest
 
-from plotessa.core.errors import PlotessaError
-from plotessa.core.expressions import FUNCTIONS, USAGE, ExpressionError, parse
-from plotessa.examples import EXAMPLES
-from plotessa.io import readers
-from plotessa.session import Session
-from plotessa.ui.widgets import plain_tip
+from fitthesigma.core.errors import FitTheSigmaError
+from fitthesigma.core.expressions import FUNCTIONS, USAGE, ExpressionError, parse
+from fitthesigma.examples import EXAMPLES
+from fitthesigma.io import readers
+from fitthesigma.session import Session
+from fitthesigma.ui.widgets import plain_tip
 
 
 def pack(path, document, arrays=None):
@@ -25,7 +25,7 @@ def pack(path, document, arrays=None):
 
 
 def one_column(values):
-    return {"format": "plotessa", "version": 1, "tables": [{"name": "T", "columns": [{"name": "a", "values": values}]}]}
+    return {"format": "fitthesigma", "version": 1, "tables": [{"name": "T", "columns": [{"name": "a", "values": values}]}]}
 
 
 def npy(shape: str, data: bytes = b"", kind: str = "<f8") -> bytes:
@@ -53,7 +53,7 @@ def test_the_usage_of_every_function_works():
 
 
 @pytest.mark.parametrize("document,arrays", [
-    ('{"format": "plotessa", "tables": ' + "[" * 100_000 + "]" * 100_000 + "}", {}),
+    ('{"format": "fitthesigma", "tables": ' + "[" * 100_000 + "]" * 100_000 + "}", {}),
     (one_column({"$array": "a0"}), {"a0": npy("(1000000000000,)")}),
     (one_column({"$array": "a0"}), {"a0": npy("(1, 2)", bytes(16))}),
     (one_column({"$array": "a0"}), {"a0": npy("(1,)", bytes(16), "<c16")}),
@@ -65,8 +65,8 @@ def test_the_usage_of_every_function_works():
 def test_hostile_projects_are_refused(tmp_path, document, arrays):
     session = Session()
     session.new_note("Mine")
-    with pytest.raises(PlotessaError, match="damaged"):
-        session.open(pack(tmp_path / "h.plotessa", document, arrays))
+    with pytest.raises(FitTheSigmaError, match="damaged"):
+        session.open(pack(tmp_path / "h.sigma", document, arrays))
     assert [n.name for n in session.project.notes] == ["Mine"], "the open project stays"
 
 
@@ -76,7 +76,7 @@ def test_an_array_used_many_times_is_read_once(tmp_path):
     document = one_column({"$array": "a0"})
     document["tables"][0]["columns"] *= 50
     session = Session()
-    session.open(pack(tmp_path / "h.plotessa", document, {"a0": data.getvalue()}))
+    session.open(pack(tmp_path / "h.sigma", document, {"a0": data.getvalue()}))
     assert len({c.values.__array_interface__["data"][0] for c in session.project.tables[0].columns}) == 1
 
 
@@ -96,7 +96,7 @@ def test_damaged_projects_never_crash(tmp_path, example):
     """Random values in random places of a real project: it opens and draws, or it is refused."""
     session = Session()
     SAMPLES[example](session)
-    original = session.save(tmp_path / "e.plotessa")
+    original = session.save(tmp_path / "e.sigma")
     with zipfile.ZipFile(original) as archive:
         text = archive.read("project.json")
         arrays = {n[7:-4]: archive.read(n) for n in archive.namelist() if n.startswith("arrays")}
@@ -114,13 +114,13 @@ def test_damaged_projects_never_crash(tmp_path, example):
                                      {"$array": "a0"}, {"$text": 5}, [1, "a"], "log", "fit"])
         damaged = Session()
         try:
-            damaged.open(pack(tmp_path / "d.plotessa", document, arrays))
+            damaged.open(pack(tmp_path / "d.sigma", document, arrays))
             for graph in damaged.project.graphs:
                 damaged.export(graph.name, tmp_path / "d.png", dpi=30)
             for fit in damaged.project.fits:
                 damaged.outdated(fit)
-            damaged.save(tmp_path / "again.plotessa")
-        except PlotessaError:
+            damaged.save(tmp_path / "again.sigma")
+        except FitTheSigmaError:
             pass
 
 
@@ -129,9 +129,9 @@ def test_scripts_cannot_leave_a_graph_that_cannot_be_drawn():
     session.new_table("T", {"x": [1, 2], "y": [1, 2]})
     graph = session.plot("T", "x", "y")
     for settings in ({"marker_size": -1}, {"line_width": float("nan")}, {"contours": 10**9}, {"offset": float("inf")}):
-        with pytest.raises(PlotessaError, match="out of range"):
+        with pytest.raises(FitTheSigmaError, match="out of range"):
             session.style(graph, 0, **settings)
-    with pytest.raises(PlotessaError):
+    with pytest.raises(FitTheSigmaError):
         session.new_matrix("M", np.zeros((0, 3)))
 
 

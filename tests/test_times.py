@@ -5,11 +5,11 @@ import datetime
 import numpy as np
 import pytest
 
-from plotessa.core import times
-from plotessa.core.errors import PlotessaError
-from plotessa.plotting.figure import Figure
-from plotessa.plotting.ticks import Scale, ticks
-from plotessa.session import Session, _show
+from fitthesigma.core import times
+from fitthesigma.core.errors import FitTheSigmaError
+from fitthesigma.plotting.figure import Figure
+from fitthesigma.plotting.ticks import Scale, ticks
+from fitthesigma.session import Session, _show
 
 LOG = "Time;T (°C)\n" + "".join(f"2026-03-01 10:{m:02d}:00;{20 + 5 * np.exp(-m / 10):.4f}".replace(".", ",") + "\n" for m in range(0, 60, 2))
 
@@ -74,11 +74,11 @@ def test_analysis_keeps_dates(sp):
     assert column.display == "date" and (column.values == sp.table("log")["Time"]).all()
 
 
-@pytest.mark.parametrize("suffix", [".csv", ".xlsx", ".plotessa"])
+@pytest.mark.parametrize("suffix", [".csv", ".xlsx", ".sigma"])
 def test_round_trip(sp, tmp_path, suffix):
     sp.table("log")["Elapsed"] = np.arange(30) * np.timedelta64(1500, "ms")
-    if suffix == ".plotessa":
-        path, again = sp.save(tmp_path / "p.plotessa"), Session()
+    if suffix == ".sigma":
+        path, again = sp.save(tmp_path / "p.sigma"), Session()
         again.open(path)
     else:
         path, again = sp.export("log", tmp_path / f"out{suffix}"), Session()
@@ -100,7 +100,7 @@ def test_dates_from_scripts_can_be_replayed():
     again = Session()
     again.new_table("D", eval(_show({"day": days, "gap": np.array([300, 1], "m8[s]")}), {"np": np}))
     assert (again.table("D")["day"] == sp.table("D")["day"]).all()
-    with pytest.raises(PlotessaError):
+    with pytest.raises(FitTheSigmaError):
         sp.add_column("D", "mixed", [days[0], datetime.timedelta(1), days[1]])
 
 
@@ -110,7 +110,7 @@ def test_typing_dates():
     sp.set_cells("D", 0, 0, [["31/12/2026 10:00"], ["2027-01-01"]])
     column = sp.project.tables[0].columns[0]
     assert column.display == "date"
-    with pytest.raises(PlotessaError, match="not a date"):
+    with pytest.raises(FitTheSigmaError, match="not a date"):
         sp.set_cells("D", 0, 0, [["12"]])
     sp.set_cells("D", 0, 0, [[""], [""]])
     sp.set_cells("D", 0, 0, [["12"]])
@@ -123,7 +123,7 @@ def test_text_column_shown_as_dates():
     sp.new_table("D", {"when": ["1/2/2026", "2/2/2026"], "other": ["a", "b"]})
     sp.column("D", "when", display="date")
     assert np.diff(sp.table("D")["when"])[0] == 86400
-    with pytest.raises(PlotessaError):
+    with pytest.raises(FitTheSigmaError):
         sp.column("D", "other", display="date")
 
 

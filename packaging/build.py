@@ -1,6 +1,6 @@
 """Builds the stand-alone app for this system and checks that it starts.
 
-    python packaging/build.py              dist/Plotessa (and an .app on macOS)
+    python packaging/build.py              dist/FitTheSigma (and an .app on macOS)
     python packaging/build.py --package    also the installer or archive to distribute
 
 Needs ``pip install -e .[dev]``. The Windows installer also needs Inno Setup 6 (ISCC on the
@@ -20,13 +20,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DIST, BUILD = ROOT / "dist", ROOT / "build"
 sys.path.insert(0, str(ROOT / "src"))
-from plotessa import APP_NAME, __version__  # noqa: E402
+from fitthesigma import APP_NAME, __version__  # noqa: E402
 
 
 def version_file() -> None:
     """What Windows shows in the properties of the program."""
     numbers = tuple(int(p) for p in __version__.split("+")[0].split(".")[:3]) + (0,)
-    texts = {"CompanyName": "Plotessa contributors", "FileDescription": APP_NAME, "FileVersion": __version__,
+    texts = {"CompanyName": "FitTheSigma contributors", "FileDescription": APP_NAME, "FileVersion": __version__,
              "ProductName": APP_NAME, "ProductVersion": __version__, "LegalCopyright": "MIT licence"}
     strings = ", ".join(f"StringStruct({k!r}, {v!r})" for k, v in texts.items())
     BUILD.mkdir(exist_ok=True)
@@ -38,12 +38,12 @@ def version_file() -> None:
 
 def program() -> Path:
     if sys.platform == "darwin":
-        return DIST / f"{APP_NAME}.app" / "Contents" / "MacOS" / "Plotessa"
-    return DIST / "Plotessa" / ("Plotessa.exe" if os.name == "nt" else "Plotessa")
+        return DIST / f"{APP_NAME}.app" / "Contents" / "MacOS" / "FitTheSigma"
+    return DIST / "FitTheSigma" / ("FitTheSigma.exe" if os.name == "nt" else "FitTheSigma")
 
 
 def self_test(path: Path) -> None:
-    environment = os.environ | {"QT_QPA_PLATFORM": "offscreen", "PLOTESSA_CONFIG_DIR": str(BUILD / "test-config")}
+    environment = os.environ | {"QT_QPA_PLATFORM": "offscreen", "FITTHESIGMA_CONFIG_DIR": str(BUILD / "test-config")}
     start = time.time()
     done = subprocess.run([str(path), "--self-test"], env=environment, timeout=180)
     if done.returncode:
@@ -53,7 +53,7 @@ def self_test(path: Path) -> None:
 
 def check_contents() -> None:
     """Nothing under the GPL and no library with duties we do not meet; every licence text in its place."""
-    root = DIST / f"{APP_NAME}.app" / "Contents" if sys.platform == "darwin" else DIST / "Plotessa"
+    root = DIST / f"{APP_NAME}.app" / "Contents" if sys.platform == "darwin" else DIST / "FitTheSigma"
     files = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()]
     libraries = sorted({Path(f).name for f in files if re.search(r"\.(dll|dylib|so)(\.[\d.]+)?$", f) and "cpython" not in f})
     print(f"{len(libraries)} libraries: {' '.join(libraries)}")
@@ -77,13 +77,13 @@ def find_inno() -> str:
 
 def package() -> Path:
     if sys.platform == "win32":
-        portable = DIST / f"Plotessa-{__version__}-windows-portable"
-        print(f"Package: {shutil.make_archive(str(portable), 'zip', DIST, 'Plotessa')}")
+        portable = DIST / f"FitTheSigma-{__version__}-windows-portable"
+        print(f"Package: {shutil.make_archive(str(portable), 'zip', DIST, 'FitTheSigma')}")
         subprocess.run([find_inno(), f"/DVersion={__version__}", str(ROOT / "packaging" / "windows.iss")], check=True)
-        return DIST / f"Plotessa-{__version__}-windows-setup.exe"
+        return DIST / f"FitTheSigma-{__version__}-windows-setup.exe"
     machine = platform.machine()
     if sys.platform == "darwin":
-        out = DIST / f"Plotessa-{__version__}-macos-{machine}.dmg"
+        out = DIST / f"FitTheSigma-{__version__}-macos-{machine}.dmg"
         folder = BUILD / "dmg"
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
@@ -92,19 +92,19 @@ def package() -> Path:
         subprocess.run(["hdiutil", "create", "-volname", APP_NAME, "-srcfolder", str(folder), "-ov", "-format", "UDZO", str(out)],
                        check=True)
         return out
-    out = DIST / f"Plotessa-{__version__}-linux-{machine}.tar.gz"
+    out = DIST / f"FitTheSigma-{__version__}-linux-{machine}.tar.gz"
     linux = ROOT / "packaging" / "linux"
-    for name in ("install.sh", "plotessa.desktop", "plotessa.xml"):
-        shutil.copy2(linux / name, DIST / "Plotessa" / name)
+    for name in ("install.sh", "fitthesigma.desktop", "fitthesigma.xml"):
+        shutil.copy2(linux / name, DIST / "FitTheSigma" / name)
     with tarfile.open(out, "w:gz") as archive:
-        archive.add(DIST / "Plotessa", "Plotessa")
+        archive.add(DIST / "FitTheSigma", "FitTheSigma")
     return out
 
 
 if __name__ == "__main__":
     version_file()
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN", "--distpath", str(DIST),
-                    "--workpath", str(BUILD / "pyinstaller"), str(ROOT / "packaging" / "plotessa.spec")], check=True)
+                    "--workpath", str(BUILD / "pyinstaller"), str(ROOT / "packaging" / "fitthesigma.spec")], check=True)
     check_contents()
     self_test(program())
     if "--package" in sys.argv:

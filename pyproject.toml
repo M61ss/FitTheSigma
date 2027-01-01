@@ -3,13 +3,13 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "plotessa"
+name = "fitthesigma"
 description = "Open-source desktop app for scientific data analysis, curve fitting and publication figures"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Plotessa contributors" }]
+authors = [{ name = "FitTheSigma contributors" }]
 dynamic = ["version"]
 dependencies = [
   "PySide6-Essentials>=6.7",
@@ -26,19 +26,19 @@ dependencies = [
 dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "pyinstaller>=6.10"]
 
 [project.gui-scripts]
-plotessa = "plotessa.app:main"
+fitthesigma = "fitthesigma.app:main"
 
 [project.urls]
-Source = "https://github.com/M61ss/Plotessa"
+Source = "https://github.com/M61ss/FitTheSigma"
 
 [tool.setuptools.dynamic]
-version = { attr = "plotessa.__version__" }
+version = { attr = "fitthesigma.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-plotessa = ["resources/*"]
+fitthesigma = ["resources/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

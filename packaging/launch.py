@@ -2,6 +2,6 @@
 
 import sys
 
-from plotessa.app import main
+from fitthesigma.app import main
 
 sys.exit(main())

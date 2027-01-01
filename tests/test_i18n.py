@@ -5,15 +5,15 @@ from pathlib import Path
 
 import pytest
 
-import plotessa
-from plotessa import i18n
-from plotessa.analysis import models
-from plotessa.analysis.matrices import GRID_METHODS, MATRIX_OPERATIONS
-from plotessa.analysis.operations import OPERATIONS, Data
-from plotessa.examples import EXAMPLES
-from plotessa.io.readers import split_unit
+import fitthesigma
+from fitthesigma import i18n
+from fitthesigma.analysis import models
+from fitthesigma.analysis.matrices import GRID_METHODS, MATRIX_OPERATIONS
+from fitthesigma.analysis.operations import OPERATIONS, Data
+from fitthesigma.examples import EXAMPLES
+from fitthesigma.io.readers import split_unit
 
-ROOT = Path(plotessa.__file__).parent
+ROOT = Path(fitthesigma.__file__).parent
 # Identical in Italian, or not words.
 SAME = {"OK", "|", "Script", "Hill", "Voigt", "Hann", "Hamming", "Blackman", "Log", "-", "MATLAB", "Excel",
         "HDF5", "NumPy", "Igor Pro", "Line {n}: ", "&File", "a)", "Slide 16:9", "No", "Min", "Max", "RMS", "W", "t", "χ²", "R²",
@@ -85,9 +85,9 @@ def texts_in_code() -> set[str]:
 def texts_in_catalogues() -> set[str]:
     import numpy as np
 
-    from plotessa.analysis import report
-    from plotessa.core.model import Fit
-    from plotessa.ui import browser, dialogs, properties, widgets
+    from fitthesigma.analysis import report
+    from fitthesigma.core.model import Fit
+    from fitthesigma.ui import browser, dialogs, properties, widgets
 
     found = {t for title, text, _ in EXAMPLES for t in (title, text)}
     for m in [*models.CATALOGUE, models.polynomial(2), models.multi_peak("gauss", 2), models.custom("a*x")]:

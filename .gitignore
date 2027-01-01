@@ -6,4 +6,4 @@ __pycache__/
 .ruff_cache/
 build/
 dist/
-*.plotessa.bak
+*.sigma.bak

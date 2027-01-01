@@ -27,7 +27,7 @@ Three ideas hold everything up:
 ## What happens when you press "Fit"
 
 1. `FitPanel.fit` (`ui/fit_panel.py`) collects function, starting values and range.
-2. `Context.do` (`ui/context.py`) runs the command. If the code raises `PlotessaError`, its text is translated and shown in
+2. `Context.do` (`ui/context.py`) runs the command. If the code raises `FitTheSigmaError`, its text is translated and shown in
    the banner at the bottom of the window.
 3. `Session.fit` (`session.py`) has the decorator `@command("Fit")`, which opens `Project.edit`: it first saves a copy of the
    state, then runs the method. If something fails, the state goes back to what it was.
@@ -45,12 +45,12 @@ Three ideas hold everything up:
 | File | Contents |
 | --- | --- |
 | `model.py` | simple classes (`dataclass`): `Table`, `Column`, `Matrix`, `Graph`, `Panel`, `Trace`, `Axis`, `Fit`… Recalculation of formula columns. Conversion to and from dictionaries |
-| `project.py` | everything together: undo steps, notices, reading and writing `.plotessa` |
+| `project.py` | everything together: undo steps, notices, reading and writing `.sigma` |
 | `expressions.py` | formulas written by the user, and propagation of uncertainties |
 | `numbers.py` | reading "1,5" and writing "(9.81 ± 0.05)" with the right digits |
 | `times.py` | dates and durations: read as text, stored as seconds, written in ISO format |
 | `checks.py` | which values can be used: applied after every command and on opening a file |
-| `errors.py` | `PlotessaError`: a problem to explain to the user, not a defect of the program |
+| `errors.py` | `FitTheSigmaError`: a problem to explain to the user, not a defect of the program |
 
 Objects have a name, which the user can change, and an `id`, which does not change. Internal links (the column of a trace, the
 data of a fit) use the `id`, so renaming breaks nothing. Commands use names, so they read well.
@@ -79,7 +79,7 @@ them. So formulas, sorting and drawing have no special cases. The exceptions are
 function of 1.7 billion seconds would make no sense, so x starts at the first date (`Fit.x_origin`). Time zones are not
 converted: the graph shows the hours written in the file.
 
-**`.plotessa` files.** A ZIP with `project.json` and a `.npy` file for each array. Saving writes a temporary file next to the
+**`.sigma` files.** A ZIP with `project.json` and a `.npy` file for each array. Saving writes a temporary file next to the
 original and then swaps them: an interruption cannot leave half a file. When reading, `allow_pickle=False` prevents code from
 running. Increase `FORMAT_VERSION` when earlier versions could no longer read the file.
 
@@ -193,7 +193,7 @@ Qt runs on the `offscreen` platform, without showing windows. On Windows that pl
 reads back) and, with `--package`, produces the files to distribute: an Inno Setup installer and a ZIP to run without installing on Windows, `.dmg` on macOS,
 `.tar.gz` with an install script on Linux. GitHub Actions does the same on the three systems for every `vX.Y.Z` tag.
 
-What goes inside is decided in `plotessa.spec`: every licence text ends up in `licenses/`, and on Linux only the system
+What goes inside is decided in `fitthesigma.spec`: every licence text ends up in `licenses/`, and on Linux only the system
 libraries under permissive licences are included. `build.py` stops if a licence is missing or a library must not be there. After
 moving to a new version of Qt, run `packaging/qt_notices.py` to collect its notices again.
 
